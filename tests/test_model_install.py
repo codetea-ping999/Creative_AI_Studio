@@ -96,7 +96,7 @@ class InstallFromLocalFolderTests(unittest.TestCase):
             blob.write_bytes(b"real-bytes")
             linked = source / "unet" / "model.safetensors"
             linked.unlink()
-            linked.symlink_to(blob)
+            _make_symlink(linked, blob)
             destination = root / "models" / "image" / "sdxl"
 
             result = install_from_local_folder(
@@ -229,8 +229,25 @@ def _kwargs(runtime: str, destination: Path, **params: object) -> dict[str, obje
     }
 
 
+def _make_symlink(link: Path, target: Path) -> None:
+    """Create a symlink, skipping the test where Windows denies the privilege.
+
+    Standard Windows accounts need Developer Mode or elevation for symlinks
+    (WinError 1314). Junction behaviour is covered separately on Windows.
+    """
+
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            raise unittest.SkipTest(
+                "Symbolic links require Developer Mode or elevation on Windows"
+            ) from exc
+        raise
+
+
 def _listing(directory: Path) -> list[str]:
-    return sorted(str(p.relative_to(directory)) for p in directory.rglob("*"))
+    return sorted(p.relative_to(directory).as_posix() for p in directory.rglob("*"))
 
 
 class ValidatedRuntimeTests(unittest.TestCase):
@@ -292,7 +309,7 @@ class ValidatedRuntimeTests(unittest.TestCase):
             blob.write_bytes(b"gguf-bytes")
             snapshot = cache / "snapshots" / "deadbeef"
             snapshot.mkdir(parents=True)
-            (snapshot / "writer.gguf").symlink_to(blob)
+            _make_symlink(snapshot / "writer.gguf", blob)
             destination = root / "models" / "qwen-writer"
 
             result = install_from_local_folder(
@@ -516,7 +533,7 @@ class FailurePathTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = _write_diffusers_pipeline(root / "downloads" / "sdxl", _DIFFUSERS_INDEX)
-            (source / "unet" / "loop").symlink_to(source)
+            _make_symlink(source / "unet" / "loop", source)
             destination = root / "models" / "sdxl"
 
             with self.assertRaises(InvalidSourceError):
@@ -743,7 +760,7 @@ class FollowUpReviewTests(unittest.TestCase):
             source = _write_diffusers_pipeline(root / "downloads" / "sdxl", _DIFFUSERS_INDEX)
             weight = source / "unet" / "model.safetensors"
             weight.unlink()
-            weight.symlink_to(secret)
+            _make_symlink(weight, secret)
             destination = root / "models" / "sdxl"
 
             with self.assertRaises(InvalidSourceError):
@@ -793,13 +810,40 @@ class FollowUpReviewTests(unittest.TestCase):
             self.assertEqual((destination / "LICENSE.md").read_text(), "repo licence")
 
 
+@unittest.skipUnless(os.name == "nt", "NTFS junctions exist only on Windows")
+class WindowsJunctionTests(unittest.TestCase):
+    def test_a_junction_pointing_outside_the_folder_is_refused(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = _write_diffusers_pipeline(root / "downloads" / "sdxl", _DIFFUSERS_INDEX)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "secret.safetensors").write_bytes(b"SECRET")
+            junction = source / "unet" / "linked"
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+                check=True,
+                capture_output=True,
+            )
+            destination = root / "models" / "sdxl"
+
+            with self.assertRaises(InvalidSourceError):
+                install_from_local_folder(
+                    source_path=str(source), **_diffusers_kwargs(destination)
+                )
+
+            self.assertFalse(destination.parent.exists())
+
+
 class FolderPickerTests(unittest.TestCase):
     def test_builds_the_native_command_for_each_platform(self) -> None:
         mac = folder_picker.build_picker_command("darwin")
         self.assertEqual(mac[0], "osascript")
         self.assertIn("choose folder", mac[-1])
         windows = folder_picker.build_picker_command("win32")
-        self.assertEqual(windows[:3], ["powershell", "-NoProfile", "-STA"])
+        self.assertIn(windows[0], ("powershell", "pwsh"))
+        self.assertEqual(windows[1:3], ["-NoProfile", "-STA"])
+        self.assertIn("SetWindowPos", windows[-1])
         self.assertIn("FolderBrowserDialog", windows[-1])
 
     def test_prompt_cannot_inject_script_syntax(self) -> None:
