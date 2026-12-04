@@ -36,6 +36,7 @@ http://127.0.0.1:8000
 | Generate | `POST` | `/generate/speech` | ナレーション音声生成開始 |
 | Generate | `POST` | `/generate/video` | 動画生成開始 |
 | Generate | `POST` | `/generate/assembly` | timeline の動画組み立て開始 |
+| Generate | `POST` | `/generate/3d` | 3D アセット（GLB）生成開始 |
 | Generate | `POST` | `/generate/text` | ストーリー / 執筆タスク開始 |
 | Bible | `GET` | `/bible` | 作品設定一覧（kind / project / query で絞り込み） |
 | Bible | `POST` | `/bible` | 作品設定作成 |
@@ -741,6 +742,55 @@ output も削除し、部分成功の asset は作成しません。
 CogVideoX-2B learned runtimeは`model_id=learned-video`、`output_format=mp4`を使います。
 既定値は720x480、49 frames、8 fps、20 inference stepsです。weight未配置時は
 `GET /models`が`is_available=false`を返し、procedural runtimeへ自動fallbackしません。
+
+### POST /generate/3d
+
+```json
+{
+  "prompt": "金色のドーナツ",
+  "model_id": "procedural-mesh",
+  "seed": 3,
+  "project_id": "project_123",
+  "output_format": "glb",
+  "params": {
+    "shape": "auto",
+    "detail": "medium",
+    "size_m": 1.0
+  }
+}
+```
+
+- `media_type` は `3d`、`task_type` は `text-to-3d`。出力は GLB（glTF 2.0 binary、Y-up、メートル）のみで、
+  `output_format` に `glb` 以外を渡すと 422。
+- `shape`: `auto`（プロンプトの語から選び、なければ seed で決める）/ `box` / `sphere` / `cylinder` /
+  `cone` / `torus` / `crystal`。`detail`: `low` / `medium` / `high`。`size_m`: 0.05〜50。
+  不正な値は queue 前に 422 を返します。
+- 既定の `procedural-mesh` は重み不要の手続き的 runtime です。学習済みの画像→3D runtime は
+  `docs/creative-3d-roadmap.md` の Phase 4 で追加予定です。
+- 成功した job の `result.outputs[0]` は `outputs/models3d/<id>.glb`、`result.previews[0]` は同名の
+  `_preview.png`。`/outputs/models3d/<id>.glb` は `model/gltf-binary` で配信されます。
+- `result.metadata.model3d` は `core/schemas/model3d.py` の `Model3DMetadata` です。生成した GLB を
+  読み直して作るので、書いた内容ではなく実ファイルを表します。
+
+```json
+{
+  "format": "glb",
+  "file_size_bytes": 23412,
+  "mesh_count": 1,
+  "primitive_count": 1,
+  "vertex_count": 288,
+  "triangle_count": 576,
+  "material_count": 1,
+  "texture_count": 0,
+  "bounds": { "min": [-0.5, -0.14, -0.5], "max": [0.5, 0.14, 0.5] },
+  "dimensions": [1.0, 0.28, 1.0],
+  "validation": { "valid": true, "errors": [], "warnings": [] }
+}
+```
+
+  `validation.errors`（頂点なし、NaN/Inf、範囲外 index）は使えないファイル、`warnings`（面積ゼロの三角形、
+  未対応の部分）は注意です。`result.metadata.provenance` には runtime・shape・detail・seed・処理手順、
+  `quality_report` には `heuristic_local_v1` の形状だけの技術指標（プロンプトとの一致は見ません）が入ります。
 
 ### POST /generate/assembly
 

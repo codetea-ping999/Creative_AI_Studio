@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { StagePreview } from "./MediaPreview";
+import { Model3DFactsPanel } from "./Model3DFacts";
 import {
   getQuickReviewIssueOptions,
   type QuickReviewIssueTag,
@@ -342,6 +343,10 @@ export function AssetDetailPanel({
             <strong>{detail.feedback_count}</strong>
           </div>
         </div>
+
+        {detail.media_type === "3d" ? (
+          <Model3DFactsPanel metadata={detail.metadata} outputPath={detail.output_path} />
+        ) : null}
 
         <div className="form-section">
           <div className="form-section__header">

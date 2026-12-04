@@ -26,7 +26,7 @@ const quickReviewIssueOptions: readonly QuickReviewIssueOption[] = [
     id: "subject_shape",
     label: "人物・物の形",
     promptInstruction: "Improve the subject shape.",
-    mediaTypes: ["image", "video"],
+    mediaTypes: ["image", "video", "3d"],
   },
   {
     id: "mood",
@@ -38,7 +38,7 @@ const quickReviewIssueOptions: readonly QuickReviewIssueOption[] = [
     id: "color_lighting",
     label: "色・光",
     promptInstruction: "Improve the color and lighting.",
-    mediaTypes: ["image", "video"],
+    mediaTypes: ["image", "video", "3d"],
   },
   {
     id: "remove_text",

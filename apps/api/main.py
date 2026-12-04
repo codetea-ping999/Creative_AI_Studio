@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+import mimetypes
 import os
 from pathlib import Path
 from threading import Event, Thread
@@ -28,6 +29,10 @@ from core.storage.ownership import DataDirectoryOwnership
 from core.version import get_version
 
 logger = logging.getLogger(__name__)
+
+# Python's mimetypes table has no entry for binary glTF; without this the
+# /outputs mount serves 3D outputs as application/octet-stream.
+mimetypes.add_type("model/gltf-binary", ".glb")
 
 
 def _configured_db_path() -> Path:

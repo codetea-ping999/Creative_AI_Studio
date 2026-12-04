@@ -7,6 +7,8 @@ import {
   defaultPromptFormValues,
   imageFormatPresets,
   imagePresets,
+  meshDetailOptions,
+  meshShapeOptions,
   videoPresets,
 } from "./promptFormConfig";
 import type {
@@ -77,6 +79,8 @@ function createInitialState(
     topP: String(merged.topP),
     cameraMotion: merged.cameraMotion,
     visualStyle: merged.visualStyle,
+    meshShape: merged.meshShape,
+    meshDetail: merged.meshDetail,
   };
 }
 
@@ -144,6 +148,8 @@ function serializeDraft(
     topP: parseRequiredFloat(formValues.topP, defaultValues.topP),
     cameraMotion: formValues.cameraMotion,
     visualStyle: formValues.visualStyle,
+    meshShape: formValues.meshShape,
+    meshDetail: formValues.meshDetail,
   };
 }
 
@@ -410,6 +416,14 @@ export function PromptForm({
         typeof selectedModel?.defaultParams.visual_style === "string"
           ? selectedModel.defaultParams.visual_style
           : current.visualStyle,
+      meshShape:
+        typeof selectedModel?.defaultParams.shape === "string"
+          ? selectedModel.defaultParams.shape
+          : current.meshShape,
+      meshDetail:
+        typeof selectedModel?.defaultParams.detail === "string"
+          ? selectedModel.defaultParams.detail
+          : current.meshDetail,
     }));
   };
 
@@ -464,6 +478,8 @@ export function PromptForm({
       topP: parseRequiredFloat(formValues.topP, defaultValues.topP),
       cameraMotion: formValues.cameraMotion,
       visualStyle: formValues.visualStyle,
+      meshShape: formValues.meshShape,
+      meshDetail: formValues.meshDetail,
     });
   };
 
@@ -477,7 +493,9 @@ export function PromptForm({
               ? t("細かな設定の前に、まず主役を言葉で決めます")
               : mediaType === "audio"
                 ? t("細かな設定の前に、まず雰囲気を言葉で決めます")
-                : t("細かな設定の前に、まず見せたい場面を言葉で決めます")}
+                : mediaType === "3d"
+                  ? t("細かな設定の前に、まず作りたい立体を言葉で決めます")
+                  : t("細かな設定の前に、まず見せたい場面を言葉で決めます")}
           </p>
         </div>
       </div>
@@ -492,7 +510,9 @@ export function PromptForm({
               ? t("作りたい画像を書いてください")
               : mediaType === "audio"
                 ? t("作りたい音楽を書いてください")
-                : t("作りたい動画（絵コンテ）の場面を書いてください")
+                : mediaType === "3d"
+                  ? t("作りたい立体を書いてください（例：金色のドーナツ、青い結晶）")
+                  : t("作りたい動画（絵コンテ）の場面を書いてください")
           }
           value={formValues.prompt}
           onChange={(event) => setFieldValue("prompt", event.target.value)}
@@ -813,6 +833,52 @@ export function PromptForm({
       );
     }
 
+    if (mediaType === "3d") {
+      return (
+        <section className="form-section">
+          <div className="form-section__header">
+            <div>
+              <h3>{t("基本の設定")}</h3>
+              <p>{t("形と細かさを決めます。形は「プロンプトから選ぶ」のままでも作れます")}</p>
+            </div>
+          </div>
+
+          <div className="field-grid field-grid--controls">
+            <label className="field-group">
+              <span>{t("形")}</span>
+              <select
+                name="meshShape"
+                value={formValues.meshShape}
+                onChange={(event) => setFieldValue("meshShape", event.target.value)}
+                disabled={disabled}
+              >
+                {meshShapeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {t(option.label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-group">
+              <span>{t("細かさ")}</span>
+              <select
+                name="meshDetail"
+                value={formValues.meshDetail}
+                onChange={(event) => setFieldValue("meshDetail", event.target.value)}
+                disabled={disabled}
+              >
+                {meshDetailOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {t(option.label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </section>
+      );
+    }
+
     return (
       <section className="form-section">
         <div className="form-section__header">
@@ -1082,6 +1148,65 @@ export function PromptForm({
       );
     }
 
+    if (mediaType === "3d") {
+      return (
+        <section className="form-section">
+          <div className="form-section__header">
+            <div>
+              <h3>{t("詳細設定")}</h3>
+              <p>{t("形と細かさに加えて、シードで同じ結果を作り直せるようにします")}</p>
+            </div>
+          </div>
+
+          <div className="field-grid field-grid--controls">
+            <label className="field-group">
+              <span>{t("形")}</span>
+              <select
+                name="meshShape"
+                value={formValues.meshShape}
+                onChange={(event) => setFieldValue("meshShape", event.target.value)}
+                disabled={disabled}
+              >
+                {meshShapeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {t(option.label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-group">
+              <span>{t("細かさ")}</span>
+              <select
+                name="meshDetail"
+                value={formValues.meshDetail}
+                onChange={(event) => setFieldValue("meshDetail", event.target.value)}
+                disabled={disabled}
+              >
+                {meshDetailOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {t(option.label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-group">
+              <span>{t("シード")}</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                step="1"
+                name="seed"
+                placeholder={t("ランダム")}
+                value={formValues.seed}
+                onChange={(event) => setFieldValue("seed", event.target.value)}
+                disabled={disabled}
+              />
+            </label>
+          </div>
+        </section>
+      );
+    }
+
     return (
       <section className="form-section">
         <div className="form-section__header">
@@ -1145,14 +1270,18 @@ export function PromptForm({
               ? t("画像の下書き")
               : mediaType === "audio"
                 ? t("音楽の下書き")
-                : t("動画の下書き")}
+                : mediaType === "3d"
+                  ? t("3D の下書き")
+                  : t("動画の下書き")}
           </p>
           <p className="toolbar-copy">
             {mediaType === "image"
               ? t("短い言葉で主役を決め、モデルと LoRA で画風を寄せます。")
               : mediaType === "audio"
                 ? t("雰囲気、テンポ、長さを先に決めて、すぐに再生できるローカルループを作ります。")
-                : t("プロンプトを絵コンテ動画にして、構図とカメラの動きをすばやく確かめます。")}
+                : mediaType === "3d"
+                  ? t("プロンプトから GLB の立体を作り、プレビュー画像で形と色を確かめます。")
+                  : t("プロンプトを絵コンテ動画にして、構図とカメラの動きをすばやく確かめます。")}
           </p>
         </div>
 
@@ -1197,7 +1326,9 @@ export function PromptForm({
                       {t(preset.name)}
                     </button>
                   ))
-                : videoPresets.map((preset) => (
+                : mediaType === "3d"
+                  ? null
+                  : videoPresets.map((preset) => (
                     <button
                       key={preset.name}
                       type="button"
@@ -1289,7 +1420,9 @@ export function PromptForm({
                   ? t("使える画像モデルから選びます")
                   : mediaType === "audio"
                     ? t("使える音声モデルから選びます")
-                    : t("使える動画モデルから選びます。重みがなくても絵コンテは作れます")}
+                    : mediaType === "3d"
+                      ? t("使える 3D モデルから選びます。重みがなくても基本の立体は作れます")
+                      : t("使える動画モデルから選びます。重みがなくても絵コンテは作れます")}
               </p>
             </div>
             {modelOptions.length > 0 ? (
