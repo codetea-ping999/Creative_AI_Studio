@@ -96,7 +96,7 @@ class InstallFromLocalFolderTests(unittest.TestCase):
             blob.write_bytes(b"real-bytes")
             linked = source / "unet" / "model.safetensors"
             linked.unlink()
-            linked.symlink_to(blob)
+            _make_symlink(linked, blob)
             destination = root / "models" / "image" / "sdxl"
 
             result = install_from_local_folder(
@@ -229,8 +229,25 @@ def _kwargs(runtime: str, destination: Path, **params: object) -> dict[str, obje
     }
 
 
+def _make_symlink(link: Path, target: Path) -> None:
+    """Create a symlink, skipping the test where Windows denies the privilege.
+
+    Standard Windows accounts need Developer Mode or elevation for symlinks
+    (WinError 1314). Junction behaviour is covered separately on Windows.
+    """
+
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            raise unittest.SkipTest(
+                "Symbolic links require Developer Mode or elevation on Windows"
+            ) from exc
+        raise
+
+
 def _listing(directory: Path) -> list[str]:
-    return sorted(str(p.relative_to(directory)) for p in directory.rglob("*"))
+    return sorted(p.relative_to(directory).as_posix() for p in directory.rglob("*"))
 
 
 class ValidatedRuntimeTests(unittest.TestCase):
@@ -292,7 +309,7 @@ class ValidatedRuntimeTests(unittest.TestCase):
             blob.write_bytes(b"gguf-bytes")
             snapshot = cache / "snapshots" / "deadbeef"
             snapshot.mkdir(parents=True)
-            (snapshot / "writer.gguf").symlink_to(blob)
+            _make_symlink(snapshot / "writer.gguf", blob)
             destination = root / "models" / "qwen-writer"
 
             result = install_from_local_folder(
@@ -516,7 +533,7 @@ class FailurePathTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = _write_diffusers_pipeline(root / "downloads" / "sdxl", _DIFFUSERS_INDEX)
-            (source / "unet" / "loop").symlink_to(source)
+            _make_symlink(source / "unet" / "loop", source)
             destination = root / "models" / "sdxl"
 
             with self.assertRaises(InvalidSourceError):
@@ -743,7 +760,7 @@ class FollowUpReviewTests(unittest.TestCase):
             source = _write_diffusers_pipeline(root / "downloads" / "sdxl", _DIFFUSERS_INDEX)
             weight = source / "unet" / "model.safetensors"
             weight.unlink()
-            weight.symlink_to(secret)
+            _make_symlink(weight, secret)
             destination = root / "models" / "sdxl"
 
             with self.assertRaises(InvalidSourceError):
@@ -793,13 +810,132 @@ class FollowUpReviewTests(unittest.TestCase):
             self.assertEqual((destination / "LICENSE.md").read_text(), "repo licence")
 
 
+class _StubEntry:
+    """A stand-in for a Windows reparse point (junction) without needing NTFS."""
+
+    def __init__(self, attributes: int, *, symlink: bool = False) -> None:
+        self._attributes = attributes
+        self._symlink = symlink
+
+    def is_symlink(self) -> bool:
+        return self._symlink
+
+    def lstat(self):
+        class _Stat:
+            st_file_attributes = self._attributes
+
+        return _Stat()
+
+
+class LinkDetectionTests(unittest.TestCase):
+    def test_a_reparse_point_counts_as_a_link_on_windows(self) -> None:
+        # Python 3.10 and 3.11 have no Path.is_junction(); the reparse bit is the signal.
+        junction = _StubEntry(0x400 | 0x10)  # REPARSE_POINT | DIRECTORY
+        self.assertTrue(model_install._is_link_or_junction(junction, windows=True))
+
+    def test_a_plain_directory_is_not_a_link(self) -> None:
+        plain = _StubEntry(0x10)  # DIRECTORY only
+        self.assertFalse(model_install._is_link_or_junction(plain, windows=True))
+
+    def test_reparse_bit_is_ignored_off_windows(self) -> None:
+        self.assertFalse(
+            model_install._is_link_or_junction(_StubEntry(0x400), windows=False)
+        )
+
+    def test_removing_a_link_leaves_its_target_alone(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "keep.safetensors").write_bytes(b"KEEP")
+            link = root / "unet"
+            try:
+                link.symlink_to(outside, target_is_directory=True)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314:
+                    self.skipTest("Symbolic links require Developer Mode or elevation")
+                raise
+
+            model_install._remove_entry(link)
+
+            self.assertFalse(link.exists() or link.is_symlink())
+            self.assertEqual((outside / "keep.safetensors").read_bytes(), b"KEEP")
+
+
+@unittest.skipUnless(os.name == "nt", "NTFS junctions exist only on Windows")
+class WindowsJunctionTests(unittest.TestCase):
+    def test_a_junction_pointing_outside_the_folder_is_refused(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = _write_diffusers_pipeline(root / "downloads" / "sdxl", _DIFFUSERS_INDEX)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "secret.safetensors").write_bytes(b"SECRET")
+            junction = source / "unet" / "linked"
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+                check=True,
+                capture_output=True,
+            )
+            destination = root / "models" / "sdxl"
+
+            with self.assertRaises(InvalidSourceError):
+                install_from_local_folder(
+                    source_path=str(source), **_diffusers_kwargs(destination)
+                )
+
+            self.assertFalse(destination.parent.exists())
+
+    def test_removing_a_junction_keeps_the_folder_it_points_to(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "keep.safetensors").write_bytes(b"KEEP")
+            junction = root / "unet"
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+                check=True,
+                capture_output=True,
+            )
+
+            model_install._remove_entry(junction)
+
+            self.assertFalse(junction.exists())
+            self.assertEqual((outside / "keep.safetensors").read_bytes(), b"KEEP")
+
+    def test_owner_liveness_uses_the_real_process_state(self) -> None:
+        import sys
+
+        with TemporaryDirectory() as tmp:
+            staging = Path(tmp) / ".sdxl.import-test"
+            staging.mkdir()
+            dead = subprocess.Popen([sys.executable, "-c", "pass"])
+            dead.wait()
+            (staging / model_install._OWNER_FILE).write_text(f"{dead.pid}\n", encoding="utf-8")
+            self.assertFalse(model_install._owner_is_alive(staging))
+
+            live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            try:
+                (staging / model_install._OWNER_FILE).write_text(
+                    f"{live.pid}\n", encoding="utf-8"
+                )
+                self.assertTrue(model_install._owner_is_alive(staging))
+            finally:
+                live.kill()
+                live.wait()
+
+
 class FolderPickerTests(unittest.TestCase):
     def test_builds_the_native_command_for_each_platform(self) -> None:
         mac = folder_picker.build_picker_command("darwin")
         self.assertEqual(mac[0], "osascript")
         self.assertIn("choose folder", mac[-1])
         windows = folder_picker.build_picker_command("win32")
-        self.assertEqual(windows[:3], ["powershell", "-NoProfile", "-STA"])
+        # shutil.which may return a full path (e.g. /usr/bin/pwsh on CI)
+        self.assertIn(Path(windows[0]).stem.lower(), ("powershell", "pwsh"))
+        self.assertEqual(windows[1:3], ["-NoProfile", "-STA"])
+        self.assertIn("SetWindowPos", windows[-1])
         self.assertIn("FolderBrowserDialog", windows[-1])
 
     def test_prompt_cannot_inject_script_syntax(self) -> None:

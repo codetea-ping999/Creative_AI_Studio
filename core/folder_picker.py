@@ -60,16 +60,31 @@ def _macos_command(prompt: str) -> list[str]:
 
 
 def _windows_command(prompt: str) -> list[str]:
+    # ``TopMost`` on a never-shown owner form does nothing: the dialog opens behind
+    # the foreground window, because the API server that starts it is not the
+    # foreground process. Showing the owner and pinning it with SetWindowPos does
+    # bring the dialog to the front. PowerShell 7 (pwsh) opens the modern Explorer
+    # folder dialog with an address bar; Windows PowerShell gets the older tree.
     script = (
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;"
         "Add-Type -AssemblyName System.Windows.Forms;"
-        "$owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true;"
+        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; "
+        "public static class TopWin { [DllImport(\"user32.dll\")] public static extern bool "
+        "SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f); }';"
+        "$owner = New-Object System.Windows.Forms.Form;"
+        "$owner.ShowInTaskbar = $false; $owner.Size = New-Object System.Drawing.Size(1,1);"
+        "$owner.StartPosition = 'Manual';"
+        "$owner.Location = New-Object System.Drawing.Point(-32000,-32000);"
+        "$owner.Show();"
+        "[void][TopWin]::SetWindowPos($owner.Handle, [IntPtr](-1), 0, 0, 0, 0, 0x53);"
         "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog;"
         f"$dialog.Description = '{prompt}'; $dialog.ShowNewFolderButton = $false;"
         "if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK)"
-        " { Write-Output $dialog.SelectedPath }"
+        " { Write-Output $dialog.SelectedPath };"
+        "$owner.Close()"
     )
-    return ["powershell", "-NoProfile", "-STA", "-Command", script]
+    shell = shutil.which("pwsh") or "powershell"
+    return [shell, "-NoProfile", "-STA", "-Command", script]
 
 
 def _linux_command(prompt: str) -> list[str]:

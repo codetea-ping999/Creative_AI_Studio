@@ -295,10 +295,47 @@ def _allowed_link_roots(model_root: Path) -> tuple[str, ...]:
     return tuple(roots)
 
 
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+
+
+def _is_link_or_junction(entry: Path, *, windows: bool = os.name == "nt") -> bool:
+    """True for symlinks and, on Windows, any reparse point such as an NTFS junction.
+
+    ``Path.is_junction()`` exists only from Python 3.12, and ``is_symlink()``
+    reports a junction as a plain directory. On Windows the reparse-point bit
+    in ``st_file_attributes`` covers junctions on every supported Python.
+    """
+
+    if entry.is_symlink():
+        return True
+    if not windows:
+        return False
+    try:
+        attributes = getattr(entry.lstat(), "st_file_attributes", 0)
+    except OSError:
+        return False
+    return bool(attributes & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _remove_entry(target: Path) -> None:
+    """Delete a placed entry. A link is removed without touching what it points to."""
+
+    if _is_link_or_junction(target):
+        try:
+            os.rmdir(target)  # Windows directory symlinks and junctions
+        except OSError:
+            target.unlink()  # POSIX symlinks
+    elif target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+
+
 def _check_link(entry: Path, allowed: tuple[str, ...]) -> None:
-    if not entry.is_symlink():
+    if not _is_link_or_junction(entry):
         return
-    target = os.path.realpath(entry)
+    target = os.path.normcase(os.path.realpath(entry))
+    allowed = tuple(os.path.normcase(root) for root in allowed)
     if not any(target == root or target.startswith(root + os.sep) for root in allowed):
         raise InvalidSourceError(
             f"The selected folder links to files outside it ({entry} -> {target}). "
@@ -732,10 +769,7 @@ def _roll_back(
     for name in reversed(placed):
         target = destination / name
         try:
-            if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target)
-            else:
-                target.unlink()
+            _remove_entry(target)
         except OSError:
             pass
     if replaced_to is not None:
@@ -760,6 +794,41 @@ def _write_owner(staging: Path) -> None:
     (staging / _OWNER_FILE).write_text(f"{os.getpid()}\n", encoding="utf-8")
 
 
+def _windows_process_is_running(pid: int) -> bool | None:
+    """Ask Windows whether ``pid`` is still running, without signalling it.
+
+    ``os.kill(pid, 0)`` is not a probe on Windows: signal 0 is CTRL_C_EVENT, so
+    it reports exited processes as alive and sends Ctrl+C to the console the
+    process shares with the caller.
+    """
+
+    import ctypes
+    from ctypes import wintypes
+
+    process_query_limited_information = 0x1000
+    error_access_denied = 5
+    still_active = 259
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    if not handle:
+        # Access denied means the process exists but belongs to someone else.
+        if ctypes.get_last_error() == error_access_denied:  # type: ignore[attr-defined]
+            return True
+        return False
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return None
+        return code.value == still_active
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _owner_is_alive(staging: Path) -> bool | None:
     """Whether the process that created ``staging`` still runs; ``None`` if unknown."""
 
@@ -769,6 +838,8 @@ def _owner_is_alive(staging: Path) -> bool | None:
         return None
     if pid == os.getpid():
         return False  # this process is starting up, so it has no import running
+    if os.name == "nt":
+        return _windows_process_is_running(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -800,7 +871,7 @@ def remove_stale_staging(
         if not parent.is_dir():
             continue
         for stale in parent.glob(f".{destination.name}{_STAGING_MARKER}*"):
-            if not stale.is_dir() or stale.is_symlink():
+            if not stale.is_dir() or _is_link_or_junction(stale):
                 continue
             alive = _owner_is_alive(stale)
             if alive:
