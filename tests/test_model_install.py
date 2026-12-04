@@ -810,6 +810,58 @@ class FollowUpReviewTests(unittest.TestCase):
             self.assertEqual((destination / "LICENSE.md").read_text(), "repo licence")
 
 
+class _StubEntry:
+    """A stand-in for a Windows reparse point (junction) without needing NTFS."""
+
+    def __init__(self, attributes: int, *, symlink: bool = False) -> None:
+        self._attributes = attributes
+        self._symlink = symlink
+
+    def is_symlink(self) -> bool:
+        return self._symlink
+
+    def lstat(self):
+        class _Stat:
+            st_file_attributes = self._attributes
+
+        return _Stat()
+
+
+class LinkDetectionTests(unittest.TestCase):
+    def test_a_reparse_point_counts_as_a_link_on_windows(self) -> None:
+        # Python 3.10 and 3.11 have no Path.is_junction(); the reparse bit is the signal.
+        junction = _StubEntry(0x400 | 0x10)  # REPARSE_POINT | DIRECTORY
+        self.assertTrue(model_install._is_link_or_junction(junction, windows=True))
+
+    def test_a_plain_directory_is_not_a_link(self) -> None:
+        plain = _StubEntry(0x10)  # DIRECTORY only
+        self.assertFalse(model_install._is_link_or_junction(plain, windows=True))
+
+    def test_reparse_bit_is_ignored_off_windows(self) -> None:
+        self.assertFalse(
+            model_install._is_link_or_junction(_StubEntry(0x400), windows=False)
+        )
+
+    def test_removing_a_link_leaves_its_target_alone(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "keep.safetensors").write_bytes(b"KEEP")
+            link = root / "unet"
+            try:
+                link.symlink_to(outside, target_is_directory=True)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314:
+                    self.skipTest("Symbolic links require Developer Mode or elevation")
+                raise
+
+            model_install._remove_entry(link)
+
+            self.assertFalse(link.exists() or link.is_symlink())
+            self.assertEqual((outside / "keep.safetensors").read_bytes(), b"KEEP")
+
+
 @unittest.skipUnless(os.name == "nt", "NTFS junctions exist only on Windows")
 class WindowsJunctionTests(unittest.TestCase):
     def test_a_junction_pointing_outside_the_folder_is_refused(self) -> None:

@@ -295,17 +295,40 @@ def _allowed_link_roots(model_root: Path) -> tuple[str, ...]:
     return tuple(roots)
 
 
-def _is_link_or_junction(entry: Path) -> bool:
-    """True for symlinks and, on Windows, NTFS directory junctions.
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 
-    A junction (``mklink /J``) needs no privilege, and ``is_symlink()`` reports
-    it as a plain directory, so it must be checked separately.
+
+def _is_link_or_junction(entry: Path, *, windows: bool = os.name == "nt") -> bool:
+    """True for symlinks and, on Windows, any reparse point such as an NTFS junction.
+
+    ``Path.is_junction()`` exists only from Python 3.12, and ``is_symlink()``
+    reports a junction as a plain directory. On Windows the reparse-point bit
+    in ``st_file_attributes`` covers junctions on every supported Python.
     """
 
     if entry.is_symlink():
         return True
-    is_junction = getattr(entry, "is_junction", None)
-    return bool(is_junction and is_junction())
+    if not windows:
+        return False
+    try:
+        attributes = getattr(entry.lstat(), "st_file_attributes", 0)
+    except OSError:
+        return False
+    return bool(attributes & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _remove_entry(target: Path) -> None:
+    """Delete a placed entry. A link is removed without touching what it points to."""
+
+    if _is_link_or_junction(target):
+        try:
+            os.rmdir(target)  # Windows directory symlinks and junctions
+        except OSError:
+            target.unlink()  # POSIX symlinks
+    elif target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink()
 
 
 def _check_link(entry: Path, allowed: tuple[str, ...]) -> None:
@@ -746,10 +769,7 @@ def _roll_back(
     for name in reversed(placed):
         target = destination / name
         try:
-            if target.is_dir() and not _is_link_or_junction(target):
-                shutil.rmtree(target)
-            else:
-                target.unlink()
+            _remove_entry(target)
         except OSError:
             pass
     if replaced_to is not None:
