@@ -3308,3 +3308,19 @@ pre,
 .request-snapshot pre {
   margin-top: 8px;
 }
+
+/* 3D asset facts (asset detail, media_type "3d") */
+.model3d-facts .form-section__header {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.model3d-facts__notes {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-soft);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}

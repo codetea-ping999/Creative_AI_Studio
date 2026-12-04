@@ -1,0 +1,28 @@
+{
+  "id": "procedural-mesh-local",
+  "public_id": "procedural-mesh",
+  "display_name": "Procedural Mesh (no weights)",
+  "media_type": "3d",
+  "task_type": "text-to-3d",
+  "provider": "local",
+  "runtime": "procedural",
+  "local_path": "./models/3d/procedural",
+  "loader": "procedural_mesh_loader",
+  "default_params": {
+    "shape": "auto",
+    "detail": "medium",
+    "size_m": 1.0,
+    "output_format": "glb"
+  },
+  "aliases": [
+    "procedural-mesh-local"
+  ],
+  "tags": [
+    "3d",
+    "procedural",
+    "local",
+    "no-weights"
+  ],
+  "is_default": true,
+  "enabled": true
+}

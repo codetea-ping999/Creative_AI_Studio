@@ -67,6 +67,17 @@ Exit criteria:
 
 - ダミーruntimeでも `3d` jobが作成・完了し、Gallery/Projectから成果物metadataを取得できる。
 
+Status (2026-12): 実装済み。
+
+- `MediaType` に `3d`、`POST /generate/3d`（`task_type=text-to-3d`）、`generators/model3d/`。
+- 重み不要の `procedural-mesh` runtime（`models/manifests/3d/procedural-mesh-local.json`、
+  loader `procedural_mesh_loader`）。プロンプトの語から基本形と色を選び、GLB と PNG プレビューを出力。
+- `core/model3d/glb.py` の依存なし GLB writer / inspector と、`core/schemas/model3d.py` の
+  `Model3DMetadata`（形式、頂点・三角形数、bounds/dimensions、material/texture 数、validation）。
+- `core.quality.evaluate_model3d_output()`（`heuristic_local_v1`、形状のみ）。
+- Web UI の「つくる」に 3D、ライブラリ詳細にメッシュ情報と GLB ダウンロード。
+  インタラクティブな 3D ビューアは UI ライブラリ追加の承認が必要なため未導入（静止画プレビューのみ）。
+
 ## Phase 2 — Blender executor MVP
 
 Goal: Blenderを再現可能なheadless post-process engineとして使えるようにする。

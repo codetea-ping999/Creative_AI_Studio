@@ -33,9 +33,26 @@ const baseValues: PromptFormSubmitValues = {
   topP: 0,
   cameraMotion: "push-in",
   visualStyle: "storyboard",
+  meshShape: "auto",
+  meshDetail: "medium",
 };
 
 describe("generation payloads", () => {
+  it("sends only the 3D shape and detail params with glb output", () => {
+    const payload = buildGeneratePayload(
+      { ...baseValues, mediaType: "3d", modelId: "procedural-mesh", meshShape: "torus", meshDetail: "low" },
+      null,
+    );
+    expect(payload).toEqual({
+      prompt: "studio portrait",
+      model_id: "procedural-mesh",
+      seed: 42,
+      project_id: null,
+      output_format: "glb",
+      params: { shape: "torus", detail: "low" },
+    });
+  });
+
   it("includes optional LoRA fields only when a LoRA is selected", () => {
     const withoutLora = buildGeneratePayload(baseValues, "project-1");
     expect(withoutLora).toMatchObject({

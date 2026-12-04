@@ -18,7 +18,7 @@ type SetupPanelProps = {
   isRetrying: boolean;
 };
 
-const setupOrder: MediaType[] = ["video", "image", "audio"];
+const setupOrder: MediaType[] = ["video", "image", "audio", "3d"];
 
 const readinessText: Record<MediaReadiness, string> = {
   loading: "確認中",

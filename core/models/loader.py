@@ -562,6 +562,30 @@ class ProceduralVideoLoader(BaseModelLoader):
         return str(local_path)
 
 
+class ProceduralMeshLoader(ProceduralVideoLoader):
+    """Expose the no-weights procedural 3D mesh runtime.
+
+    Like the storyboard video runtime it is a plain description of defaults:
+    the mesh is built by ``generators.model3d.procedural`` and nothing here
+    loads weights or holds device memory.
+    """
+
+    def load(self, manifest: ModelManifest) -> dict[str, Any]:
+        return {
+            "stub": False,
+            "loader": self.__class__.__name__,
+            "manifest_id": manifest.id,
+            "display_name": manifest.display_name,
+            "runtime": manifest.runtime,
+            "provider": manifest.provider,
+            "local_path": self._resolve_local_path(manifest),
+            "device": "cpu",
+            "default_params": dict(manifest.default_params),
+            "path_exists": True,
+            "procedural_mesh": True,
+        }
+
+
 class LearnedVideoLoader(BaseModelLoader):
     """Load a learned text-to-video runtime through a local adapter entrypoint.
 
@@ -1018,6 +1042,7 @@ def create_default_loader_registry() -> LoaderRegistry:
     registry.register("audiocraft_musicgen_loader", AudioCraftMusicgenLoader())
     registry.register("procedural_video_loader", ProceduralVideoLoader())
     registry.register("learned_video_loader", LearnedVideoLoader())
+    registry.register("procedural_mesh_loader", ProceduralMeshLoader())
     registry.register("template_text_loader", TemplateTextLoader())
     registry.register("llama_cpp_text_loader", LlamaCppTextLoader())
     registry.register("openai_compatible_text_loader", OpenAICompatibleTextLoader())
