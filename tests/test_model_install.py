@@ -886,6 +886,45 @@ class WindowsJunctionTests(unittest.TestCase):
 
             self.assertFalse(destination.parent.exists())
 
+    def test_removing_a_junction_keeps_the_folder_it_points_to(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "keep.safetensors").write_bytes(b"KEEP")
+            junction = root / "unet"
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+                check=True,
+                capture_output=True,
+            )
+
+            model_install._remove_entry(junction)
+
+            self.assertFalse(junction.exists())
+            self.assertEqual((outside / "keep.safetensors").read_bytes(), b"KEEP")
+
+    def test_owner_liveness_uses_the_real_process_state(self) -> None:
+        import sys
+
+        with TemporaryDirectory() as tmp:
+            staging = Path(tmp) / ".sdxl.import-test"
+            staging.mkdir()
+            dead = subprocess.Popen([sys.executable, "-c", "pass"])
+            dead.wait()
+            (staging / model_install._OWNER_FILE).write_text(f"{dead.pid}\n", encoding="utf-8")
+            self.assertFalse(model_install._owner_is_alive(staging))
+
+            live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            try:
+                (staging / model_install._OWNER_FILE).write_text(
+                    f"{live.pid}\n", encoding="utf-8"
+                )
+                self.assertTrue(model_install._owner_is_alive(staging))
+            finally:
+                live.kill()
+                live.wait()
+
 
 class FolderPickerTests(unittest.TestCase):
     def test_builds_the_native_command_for_each_platform(self) -> None:
