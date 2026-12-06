@@ -48,19 +48,21 @@
 
 ## 次に進めるべきタスク
 
+> 2026-12-06: GitHub の issue / PR 状態とコードに合わせて状態列を更新。
+
 コードで確認した実態をもとに優先度を見直しました。判定の根拠は本 PR の説明を参照してください。
 
 | 優先度 | 状態 | タスク | 目的 |
 | --- | --- | --- | --- |
-| P0 | Todo | job lane と media 別常駐上限 | `bootstrap/factories.py`は単一 `JobQueue`/`JobRunner`、`MAX_CACHED_MODELS`もmedia別ではない単一値。text↔image↔audioを1フローで回すと載せ替えが頻発する（#39） |
+| P0 | Done | job lane と media 別常駐上限 | `bootstrap/factories.py`は単一 `JobQueue`/`JobRunner`、`MAX_CACHED_MODELS`もmedia別ではない単一値。text↔image↔audioを1フローで回すと載せ替えが頻発する（#39）。2026-12-06 確認: `core/jobs/lanes.py` の lane 割当と `core/models/cache.py` の `media_limits` で実装済み（issue #39 は open のまま） |
 | P0 | Done | 音声後処理を music 生成経路にも適用 | `generators/audio/generator.py`のmusic経路（短尺・長尺とも）に`process_audio(..., preset=MUSIC_PRESET)`を接続。`params.postprocess`（既定true）で無効化も可能にし、`speech.py`側にも同じ無効化オプションを追加。結果は`audio_postprocess`に`enabled`/`chain`付きで記録（#56 残分） |
-| P1 | Todo | video 生成の cooperative cancellation 接続 | `core/jobs/context.py`の`GenerationContext`と`core/jobs/cancellation.py`は実装済みで image generator は`raise_if_cancelled()`を複数箇所で呼ぶが、`generators/video/generator.py`は`context`引数を受け取るのみで内部では未使用（#18） |
+| P1 | Done | video 生成の cooperative cancellation 接続 | `core/jobs/context.py`の`GenerationContext`と`core/jobs/cancellation.py`は実装済みで image generator は`raise_if_cancelled()`を複数箇所で呼ぶが、`generators/video/generator.py`は`context`引数を受け取るのみで内部では未使用（#18）。2026-12-06 確認: `generators/video/generator.py` は `safe_is_cancelled` / `GenerationCancelled` で接続済み（issue #18 は open のまま） |
 | P1 | Todo | バッチ勝者の Bible 反映 | `core/batches/service.py`の`promote()`は`item.promoted=True`を立てるだけで bible への書き込みがない。character sheet batch template（`core/batches/templates.py`）自体は存在する（#49） |
 | P1 | Todo | 参照画像条件付け（identity lock L4） | `core/prompting/composer.py`は`reference_asset_ids`を収集するが、`generators/image/generator.py`はmetadataに記録するのみで img2img / IP-Adapter のpixel conditioning呼び出しがない（#50） |
 | P2 | Todo | assembly timeline panel UI | scene順・duration・narration/BGM割り当てを手動編集できるUIが無い。現状は自動生成timelineでの一発assembleボタンのみ（`StoryPanel.tsx`）（#62） |
-| P2 | Todo | batch-aware gallery grouping | `apps/api/routes/gallery.py`・gallery UIにbatch単位のグルーピングが無い（#40） |
+| P2 | Done | batch-aware gallery grouping | `apps/api/routes/gallery.py`・gallery UIにbatch単位のグルーピングが無い（#40）（#40 は 2026-08-14 に close） |
 | P2 | Todo | 字幕のプラットフォーム別セーフエリア | 字幕焼き込み自体（`_burn_subtitles`）は実装済みだが、9:16等のsafe-area presetが無い（#60 残分） |
-| P2 | Todo | クラウド provider adapter（voice / image） | `ALLOW_CLOUD_PROVIDERS`相当の実装がコードベースに存在しない。voice（#57）・image（#66）とも未着手 |
+| P2 | Todo | クラウド provider adapter（voice / image） | `ALLOW_CLOUD_PROVIDERS`相当の実装がコードベースに存在しない。voice（#57）・image（#66）とも未着手。2026-12-06 時点: #57 は 2026-08-28 に close、#66 は open |
 | P2 | Todo | Visual Orchestrator | scene単位で複数カットを合成する仕組み（Orchestratorクラス）が存在しない（#65） |
 | P2 | Todo | novel-length continuity memory | `generators/text/tasks.py`の`_prose_prompt`は単一sceneのみを入力にしており、前章の継続情報を渡す仕組みがない（#46） |
 | P2 | Todo | calibration sample収集 | 全体20件、media/model segment各10件以上のhuman feedbackを蓄積する（#19） |
@@ -97,7 +99,7 @@
 
 | 優先度 | 状態 | タスク | 内容 |
 | --- | --- | --- | --- |
-| P0 | Todo | PR #409 のマージ | レビュー解決分は検証済み（Python 1269 / Web 80 / Rust 16 / .app+DMG / smoke ALL PASS）。リリース可否をレビューして `main` へマージ。マージ前に runbook の HEAD 表記を更新する |
+| P0 | Done | PR #409 のマージ | レビュー解決分は検証済み（Python 1269 / Web 80 / Rust 16 / .app+DMG / smoke ALL PASS）。リリース可否をレビューして `main` へマージ。マージ前に runbook の HEAD 表記を更新する（2026-10-01 に merge 済み） |
 | P0 | Todo | anime-sdxl / ssd-1b の weight 再配置 | `git clean -dfx` で gitignore された `models/` が消失。`scripts/setup_anime_sdxl.py` 等を再実行して復元（ローカル実機 / ネットワーク必要）。`models/` はコミットしない |
 | P1 | Todo | tray autostart トグルの実 UI 操作検証 | accessibility 権限のある GUI で「OFF 初期状態 → `Start on login` 有効化 → `~/Library/LaunchAgents/` の plist 生成 → 無効化 → plist 除去」を 1 回実施し記録 |
 | P1 | Todo | DMG 配布の署名 / notarization | ADR §11: macOS は直接配布（Mac App Store 非対応）。`cargo tauri build` の unsigned DMG を検証・配布対象にできる状態にする |
