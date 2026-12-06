@@ -51,15 +51,23 @@ def load_runtime(manifest: dict[str, Any]) -> dict[str, Any]:
         pipeline.vae.enable_tiling()
         pipeline.vae.enable_slicing()
 
+    if device == "mps":
+        # Must run before the move: pipeline.to("mps") itself raises on the
+        # first float64 tensor it meets.
+        _cast_module_float64_buffers_to_float32(torch, pipeline)
     try:
         pipeline.to(device)
     except (RuntimeError, NotImplementedError, TypeError) as exc:
         if isinstance(exc, TypeError) and not _is_mps_float64_error(exc):
             raise
         device = "cpu"
-        pipeline.to(device)
+        # The weights were loaded in the accelerator dtype (float16 by
+        # default), which diffusers cannot run on CPU.
+        dtype = torch.float32
+        pipeline.to(device, dtype)
     if device == "mps":
         _cast_scheduler_float64_to_float32(torch, pipeline)
+        _use_query_chunked_attention_on_mps(pipeline)
 
     def renderer(**kwargs: Any) -> dict[str, Any]:
         output_dir = Path(kwargs.pop("output_dir"))
@@ -95,7 +103,7 @@ def load_runtime(manifest: dict[str, Any]) -> dict[str, Any]:
                 raise
             if isinstance(exc, TypeError) and not _is_mps_float64_error(exc):
                 raise
-            pipeline.to("cpu")
+            pipeline.to("cpu", torch.float32)
             generation_kwargs.pop("generator", None)
             if seed is not None:
                 generation_kwargs["generator"] = torch.Generator(device="cpu").manual_seed(
@@ -119,7 +127,7 @@ def load_runtime(manifest: dict[str, Any]) -> dict[str, Any]:
             "pipeline_path": str(pipeline_path),
             "pipeline_class": type(pipeline).__name__,
             "device": runtime_device,
-            "dtype": str(dtype).removeprefix("torch."),
+            "dtype": "float32" if runtime_device == "cpu" else str(dtype).removeprefix("torch."),
             "frame_count": len(frames),
             "fps": fps,
         }
@@ -178,6 +186,150 @@ def _is_mps_float64_error(exc: BaseException) -> bool:
     # bugs and must not be masked by the CPU retry.
     message = str(exc)
     return "MPS" in message and "float64" in message
+
+
+def _cast_module_float64_buffers_to_float32(torch: Any, pipeline: Any) -> None:
+    """Make the pipeline's model components movable to MPS.
+
+    ``from_pretrained(torch_dtype=...)`` does not cast every buffer. With
+    diffusers 0.37, CogVideoX-2b's transformer keeps its sin-cos
+    ``patch_embed.pos_embedding`` buffer in float64, so ``pipeline.to("mps")``
+    raises before any generation starts. float32 holds those values well
+    beyond the precision the float16 activations use.
+    """
+
+    float64 = getattr(torch, "float64", None)
+    if float64 is None:
+        return
+    components = getattr(pipeline, "components", None)
+    if not isinstance(components, dict):
+        components = {
+            name: getattr(pipeline, name, None) for name in ("text_encoder", "transformer", "vae")
+        }
+    for component in components.values():
+        modules = getattr(component, "modules", None)
+        if not callable(modules):
+            continue
+        for module in modules():
+            buffers = getattr(module, "_buffers", None)
+            if not isinstance(buffers, dict):
+                continue
+            for name, buffer in list(buffers.items()):
+                if buffer is not None and getattr(buffer, "dtype", None) == float64:
+                    buffers[name] = buffer.to(torch.float32)
+
+
+# Upper bound for one attention-score block on MPS. Metal aborts the whole
+# process (an assertion, not a Python exception) when a single buffer is too
+# large, so the CPU retry cannot catch it.
+_MPS_ATTENTION_CHUNK_BYTES = 2 * 1024**3
+
+
+def _use_query_chunked_attention_on_mps(pipeline: Any) -> bool:
+    """Swap CogVideoX attention for a query-chunked equivalent on MPS.
+
+    At the default 720x480 / 49 frames the transformer attends over ~17.8k
+    tokens. PyTorch's MPS scaled_dot_product_attention materialises the full
+    score matrix for every head and both CFG branches (~76 GB on an M1 Max),
+    and Metal kills the process. Splitting the query axis gives the same
+    result with each block capped at ``_MPS_ATTENTION_CHUNK_BYTES``.
+    Returns False, changing nothing, when the pipeline is not the stock
+    CogVideoX processor layout this replacement was written against.
+    """
+
+    transformer = getattr(pipeline, "transformer", None)
+    processors = getattr(transformer, "attn_processors", None)
+    if not isinstance(processors, dict) or not processors:
+        return False
+    try:
+        import torch
+        import torch.nn.functional as F
+        from diffusers.models.attention_processor import CogVideoXAttnProcessor2_0
+        from diffusers.models.embeddings import apply_rotary_emb
+    except ImportError:
+        return False
+    if not all(type(proc) is CogVideoXAttnProcessor2_0 for proc in processors.values()):
+        return False
+
+    def chunked_sdpa(query: Any, key: Any, value: Any, attention_mask: Any) -> Any:
+        batch, heads, q_len, _ = query.shape
+        k_len = key.shape[-2]
+        # float32 bytes per score element covers the softmax intermediate.
+        chunk = max(1, _MPS_ATTENTION_CHUNK_BYTES // max(1, batch * heads * k_len * 4))
+        if chunk >= q_len:
+            return F.scaled_dot_product_attention(
+                query, key, value, attn_mask=attention_mask, dropout_p=0.0, is_causal=False
+            )
+        outputs = []
+        for start in range(0, q_len, chunk):
+            mask = None
+            if attention_mask is not None:
+                mask = attention_mask[..., start : start + chunk, :]
+            outputs.append(
+                F.scaled_dot_product_attention(
+                    query[:, :, start : start + chunk],
+                    key,
+                    value,
+                    attn_mask=mask,
+                    dropout_p=0.0,
+                    is_causal=False,
+                )
+            )
+        return torch.cat(outputs, dim=2)
+
+    class QueryChunkedCogVideoXAttnProcessor(CogVideoXAttnProcessor2_0):
+        # Mirrors diffusers 0.37 CogVideoXAttnProcessor2_0.__call__; only the
+        # scaled_dot_product_attention call is chunked.
+        def __call__(
+            self,
+            attn: Any,
+            hidden_states: Any,
+            encoder_hidden_states: Any,
+            attention_mask: Any = None,
+            image_rotary_emb: Any = None,
+        ) -> Any:
+            text_seq_length = encoder_hidden_states.size(1)
+            hidden_states = torch.cat([encoder_hidden_states, hidden_states], dim=1)
+            batch_size, sequence_length, _ = hidden_states.shape
+            if attention_mask is not None:
+                attention_mask = attn.prepare_attention_mask(
+                    attention_mask, sequence_length, batch_size
+                )
+                attention_mask = attention_mask.view(
+                    batch_size, attn.heads, -1, attention_mask.shape[-1]
+                )
+            query = attn.to_q(hidden_states)
+            key = attn.to_k(hidden_states)
+            value = attn.to_v(hidden_states)
+            head_dim = key.shape[-1] // attn.heads
+            query = query.view(batch_size, -1, attn.heads, head_dim).transpose(1, 2)
+            key = key.view(batch_size, -1, attn.heads, head_dim).transpose(1, 2)
+            value = value.view(batch_size, -1, attn.heads, head_dim).transpose(1, 2)
+            if attn.norm_q is not None:
+                query = attn.norm_q(query)
+            if attn.norm_k is not None:
+                key = attn.norm_k(key)
+            if image_rotary_emb is not None:
+                query[:, :, text_seq_length:] = apply_rotary_emb(
+                    query[:, :, text_seq_length:], image_rotary_emb
+                )
+                if not attn.is_cross_attention:
+                    key[:, :, text_seq_length:] = apply_rotary_emb(
+                        key[:, :, text_seq_length:], image_rotary_emb
+                    )
+            hidden_states = chunked_sdpa(query, key, value, attention_mask)
+            hidden_states = hidden_states.transpose(1, 2).reshape(
+                batch_size, -1, attn.heads * head_dim
+            )
+            hidden_states = attn.to_out[0](hidden_states)
+            hidden_states = attn.to_out[1](hidden_states)
+            encoder_hidden_states, hidden_states = hidden_states.split(
+                [text_seq_length, hidden_states.size(1) - text_seq_length], dim=1
+            )
+            return hidden_states, encoder_hidden_states
+
+    transformer.set_attn_processor(QueryChunkedCogVideoXAttnProcessor())
+    return True
 
 
 def _cast_scheduler_float64_to_float32(torch: Any, pipeline: Any) -> None:

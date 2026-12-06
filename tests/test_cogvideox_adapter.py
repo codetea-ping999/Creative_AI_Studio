@@ -213,10 +213,25 @@ def _install_fake_cogvideox(monkeypatch, pipeline_cls):
     monkeypatch.setitem(sys.modules, "diffusers.utils", utils_module)
 
 
+class _FakeModule:
+    """Stands in for a torch.nn.Module: modules() yields itself with _buffers."""
+
+    def __init__(self, **buffers):
+        self._buffers = dict(buffers)
+
+    def modules(self):
+        return [self]
+
+
 def _fake_pipeline_class(*, move_error=None, call_error_on_mps=None):
     class FakePipeline:
         def __init__(self):
             self.vae = SimpleNamespace(enable_tiling=lambda: None, enable_slicing=lambda: None)
+            # diffusers 0.37 leaves CogVideoX-2b's sin-cos pos_embedding buffer
+            # in float64; moving it to MPS raises before generation starts.
+            self.transformer = _FakeModule(
+                pos_embedding=_FakeTensor("float64"), mask=None, ids=_FakeTensor("int64")
+            )
             # CogVideoXDDIMScheduler's "scaled_linear" tables are float64.
             self.scheduler = SimpleNamespace(
                 alphas_cumprod=_FakeTensor("float64"),
@@ -225,16 +240,25 @@ def _fake_pipeline_class(*, move_error=None, call_error_on_mps=None):
                 num_inference_steps=None,
             )
             self.device = None
+            self.dtype = None
             self.calls = []
 
         @classmethod
         def from_pretrained(cls, *_args, **_kwargs):
             return cls()
 
-        def to(self, device):
+        @property
+        def components(self):
+            return {"transformer": self.transformer, "scheduler": self.scheduler}
+
+        def to(self, device, dtype=None):
             if device == "mps" and move_error is not None:
                 raise move_error
+            if device == "mps" and self.transformer._buffers["pos_embedding"].dtype == "float64":
+                raise TypeError(MPS_FLOAT64_MESSAGE)
             self.device = device
+            if dtype is not None:
+                self.dtype = dtype
             return self
 
         def __call__(self, **kwargs):
@@ -301,7 +325,9 @@ def test_cogvideox_adapter_retries_on_cpu_after_mps_float64_error(tmp_path, monk
     calls = runtime["pipeline"].calls
     assert [device for device, _generator in calls] == ["mps", "cpu"]
     assert calls[1][1].device == "cpu" and calls[1][1].seed == 42
+    assert runtime["pipeline"].dtype == "float32"
     assert rendered["metadata"]["device"] == "cpu"
+    assert rendered["metadata"]["dtype"] == "float32"
     assert rendered["metadata"]["cpu_fallback_reason"] == MPS_FLOAT64_MESSAGE
 
 
@@ -328,3 +354,71 @@ def test_cogvideox_adapter_loads_on_cpu_when_mps_move_hits_float64(tmp_path, mon
 
     assert runtime["device"] == "cpu"
     assert runtime["pipeline"].device == "cpu"
+    # float16 weights cannot run on CPU, so the fallback also switches dtype.
+    assert runtime["pipeline"].dtype == "float32"
+    assert runtime["dtype"] == "float32"
+
+
+def test_cogvideox_adapter_casts_float64_module_buffers_before_moving_to_mps(tmp_path, monkeypatch):
+    module = _load_adapter_module()
+    _install_fake_cogvideox(monkeypatch, _fake_pipeline_class())
+
+    runtime = _load_fake_runtime(module, tmp_path)
+
+    buffers = runtime["pipeline"].transformer._buffers
+    assert runtime["device"] == "mps"
+    assert runtime["pipeline"].device == "mps"
+    assert buffers["pos_embedding"].dtype == "float32"
+    assert buffers["ids"].dtype == "int64"
+    assert buffers["mask"] is None
+
+
+def test_cogvideox_adapter_leaves_module_buffers_alone_off_mps(tmp_path, monkeypatch):
+    module = _load_adapter_module()
+    _install_fake_cogvideox(monkeypatch, _fake_pipeline_class())
+    sys.modules["torch"].backends.mps.is_available = lambda: False
+
+    runtime = _load_fake_runtime(module, tmp_path)
+
+    assert runtime["pipeline"].transformer._buffers["pos_embedding"].dtype == "float64"
+
+
+def test_cogvideox_mps_query_chunked_attention_matches_stock_processor(monkeypatch):
+    torch = pytest.importorskip("torch")
+    attention_processor = pytest.importorskip("diffusers.models.attention_processor")
+    from diffusers.models.attention_processor import Attention
+
+    module = _load_adapter_module()
+    torch.manual_seed(0)
+    attn = Attention(
+        query_dim=32, heads=4, dim_head=8, bias=True, qk_norm="layer_norm", eps=1e-6, out_bias=True
+    )
+    attn.eval()
+    stock = attention_processor.CogVideoXAttnProcessor2_0()
+    transformer = SimpleNamespace(attn_processors={"block.attn1": stock}, processor=None)
+    transformer.set_attn_processor = lambda proc: setattr(transformer, "processor", proc)
+
+    # 64-token keys x 2 batch x 4 heads x 4 bytes = 2 KiB per query row: an
+    # 8 KiB budget forces 4-row chunks, so the 4 + 60 = 64 queries take 16 blocks.
+    monkeypatch.setattr(module, "_MPS_ATTENTION_CHUNK_BYTES", 8 * 1024)
+    assert module._use_query_chunked_attention_on_mps(SimpleNamespace(transformer=transformer))
+
+    hidden = torch.randn(2, 60, 32)
+    text = torch.randn(2, 4, 32)
+    with torch.no_grad():
+        expected = stock(attn, hidden, text)
+        actual = transformer.processor(attn, hidden, text)
+    for got, want in zip(actual, expected):
+        assert torch.allclose(got, want, atol=1e-6)
+
+
+def test_cogvideox_mps_attention_left_alone_for_non_stock_processors():
+    pytest.importorskip("torch")
+    pytest.importorskip("diffusers.models.attention_processor")
+    module = _load_adapter_module()
+    custom = object()
+    transformer = SimpleNamespace(attn_processors={"block.attn1": custom})
+    transformer.set_attn_processor = lambda _proc: pytest.fail("must not replace processors")
+
+    assert not module._use_query_chunked_attention_on_mps(SimpleNamespace(transformer=transformer))
+    assert not module._use_query_chunked_attention_on_mps(SimpleNamespace())
