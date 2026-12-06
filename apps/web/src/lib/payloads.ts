@@ -51,6 +51,17 @@ function buildGenerationPayload(
     };
   }
 
+  if (values.mediaType === "3d") {
+    return {
+      ...common,
+      output_format: "glb",
+      params: {
+        shape: values.meshShape || "auto",
+        detail: values.meshDetail || "medium",
+      },
+    };
+  }
+
   return {
     ...common,
     negative_prompt: values.negativePrompt || null,

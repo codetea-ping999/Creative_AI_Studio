@@ -40,6 +40,47 @@ afterEach(() => {
 });
 
 describe("PromptForm", () => {
+  it("builds a 3D request from the shape and detail controls", async () => {
+    const user = userEvent.setup();
+    const handleSubmit = vi.fn();
+    const meshModel: ModelOption = {
+      ...storyboardModel,
+      id: "procedural-mesh",
+      displayName: "Procedural Mesh (no weights)",
+      defaultParams: { shape: "auto", detail: "medium", output_format: "glb" },
+      tags: ["3d"],
+    };
+
+    render(
+      <PromptForm
+        mediaType="3d"
+        modelOptions={[meshModel]}
+        initialValues={{ mediaType: "3d", modelId: "procedural-mesh", outputFormat: "glb" }}
+        submitLabel="生成する"
+        onSubmit={handleSubmit}
+      />,
+    );
+
+    expect(screen.queryByLabelText("避けたい要素")).toBeNull();
+    await user.type(screen.getByLabelText("プロンプト"), "青い結晶");
+    await user.selectOptions(screen.getByLabelText("形"), "crystal");
+    await user.selectOptions(screen.getByLabelText("細かさ"), "high");
+    await user.click(screen.getByRole("button", { name: "生成する" }));
+
+    const values = handleSubmit.mock.calls[0][0];
+    expect(values).toMatchObject({
+      mediaType: "3d",
+      modelId: "procedural-mesh",
+      prompt: "青い結晶",
+      meshShape: "crystal",
+      meshDetail: "high",
+    });
+    expect(buildGeneratePayload(values, null)).toMatchObject({
+      output_format: "glb",
+      params: { shape: "crystal", detail: "high" },
+    });
+  });
+
   it("submits the simple image brief without requiring a separate prompt action", async () => {
     const user = userEvent.setup();
     const handleSubmit = vi.fn();
@@ -605,6 +646,8 @@ describe("studio helpers", () => {
       topP: 0,
       cameraMotion: "push-in",
       visualStyle: "storyboard",
+      meshShape: "auto",
+      meshDetail: "medium",
     };
 
     expect(buildGeneratePayload(values, "project_1")).toEqual({

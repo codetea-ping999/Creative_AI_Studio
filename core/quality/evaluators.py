@@ -411,3 +411,80 @@ def _quality_level(score: float) -> str:
     if score >= 40:
         return "weak"
     return "poor"
+
+
+def evaluate_model3d_output(output_path: str | Path) -> tuple[dict[str, object], dict[str, object]]:
+    """Return ``(quality_report, model3d_metadata)`` for a GLB output.
+
+    The metadata is :class:`core.schemas.model3d.Model3DMetadata` as a dict.
+    The score is a geometry-only technical proxy (structure, triangle budget,
+    degenerate faces, plausible real-world size); it says nothing about how
+    well the shape matches the prompt.
+    """
+
+    from core.model3d import inspect_glb
+
+    path = Path(output_path)
+    metadata = inspect_glb(path)
+    validation = metadata.validation
+
+    structure_score = 1.0 if validation.valid else 0.0
+    triangle_score = _score_band(
+        float(metadata.triangle_count), floor=8, target=400, ceiling=200_000
+    )
+    degenerate_count = 0
+    for warning in validation.warnings:
+        if warning.endswith("degenerate (zero-area) triangles"):
+            degenerate_count = int(warning.split()[0])
+    degenerate_ratio = degenerate_count / max(1, metadata.triangle_count)
+    clean_score = max(0.0, 1.0 - degenerate_ratio * 10)
+    largest = max(metadata.dimensions) if metadata.dimensions else 0.0
+    size_score = _score_band(largest, floor=0.01, target=1.0, ceiling=100.0) if largest else 0.0
+
+    technical_quality_score = round(
+        max(
+            0.0,
+            min(
+                100.0,
+                structure_score * 40
+                + triangle_score * 25
+                + clean_score * 15
+                + size_score * 20,
+            ),
+        ),
+        1,
+    )
+    if not validation.valid:
+        technical_quality_score = min(technical_quality_score, 20.0)
+
+    checks: list[str] = []
+    checks.extend(f"error: {error}" for error in validation.errors)
+    if metadata.triangle_count and metadata.triangle_count < 64:
+        checks.append("mesh is very low poly")
+    if degenerate_count:
+        checks.append(f"{degenerate_count} degenerate triangles")
+    if metadata.texture_count == 0:
+        checks.append("no textures; colour comes from the material only")
+    if not checks:
+        checks.append("no major technical warning detected")
+
+    report: dict[str, object] = {
+        "method": "heuristic_local_v1",
+        "quality_score": technical_quality_score,
+        "quality_level": _quality_level(technical_quality_score),
+        "business_readiness_score": technical_quality_score,
+        "business_readiness_level": _quality_level(technical_quality_score),
+        "checks": checks,
+        "metrics": {
+            "vertex_count": metadata.vertex_count,
+            "triangle_count": metadata.triangle_count,
+            "material_count": metadata.material_count,
+            "texture_count": metadata.texture_count,
+            "file_size_bytes": metadata.file_size_bytes,
+            "largest_dimension_m": round(largest, 4),
+        },
+        "notes": [
+            "score reflects mesh structure and size only, not prompt alignment",
+        ],
+    }
+    return report, metadata.model_dump(mode="json")

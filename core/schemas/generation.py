@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.reference_capabilities import ReferenceImageInput
 
-MediaType = Literal["image", "video", "audio", "text"]
+MediaType = Literal["image", "video", "audio", "text", "3d"]
 GenerationStatus = Literal[
     "queued",
     "preparing",

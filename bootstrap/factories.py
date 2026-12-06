@@ -27,6 +27,7 @@ from core.story import SceneBinder, StoryRepository
 from core.storage.repositories.job_repository import JobRepository
 from generators.audio import AudioGenerator, SpeechGenerator
 from generators.image import ImageGenerator
+from generators.model3d import Model3DGenerator
 from generators.registry import GeneratorRegistry
 from generators.text import TextGenerator
 from generators.video import AssemblyGenerator, VideoGenerator
@@ -262,6 +263,27 @@ def create_default_video_generator(
     )
 
 
+def create_default_model3d_generator(
+    output_dir: str | Path | None = None,
+    *,
+    model_service: ModelService | None = None,
+    manifest_root: str | Path | None = None,
+    max_cached_models: int | None = None,
+    task_type: str = "text-to-3d",
+) -> Model3DGenerator:
+    """Compose the 3D generator (procedural GLB runtime by default)."""
+
+    resolved_model_service = model_service or create_default_model_service(
+        manifest_root=manifest_root,
+        max_cached_models=max_cached_models,
+    )
+    return Model3DGenerator(
+        resolved_model_service,
+        output_dir=_resolve_output_dir(output_dir).parent / "models3d",
+        task_type=task_type,
+    )
+
+
 def create_default_assembly_generator(
     output_dir: str | Path | None = None,
     *,
@@ -357,6 +379,15 @@ def create_default_generator_registry(
         ),
         task_type="assembly",
     )
+    model3d_generator = create_default_model3d_generator(
+        output_dir=resolved_output_dir,
+        model_service=resolved_model_service,
+        manifest_root=manifest_root,
+        max_cached_models=max_cached_models,
+        task_type="text-to-3d",
+    )
+    registry.register("3d", model3d_generator)
+    registry.register("3d", model3d_generator, task_type="text-to-3d")
     return registry
 
 
@@ -478,6 +509,7 @@ __all__ = [
     "create_default_audio_generator",
     "create_default_generator_registry",
     "create_default_image_generator",
+    "create_default_model3d_generator",
     "create_default_model_service",
     "create_default_speech_generator",
     "create_default_text_generator",
