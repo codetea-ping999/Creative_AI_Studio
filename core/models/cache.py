@@ -95,7 +95,7 @@ _DEFAULT_BUCKET = "__default__"
 # `core.schemas.generation.MediaType`). Kept local to this module rather than
 # importing `MediaType` so this cache stays a plain data structure that does
 # not need to know about the generation-request schema.
-DEFAULT_MEDIA_TYPES: tuple[str, ...] = ("image", "video", "audio", "text")
+DEFAULT_MEDIA_TYPES: tuple[str, ...] = ("image", "video", "audio", "text", "3d")
 
 # Entry states a normal eviction/replacement pass may pick a victim from --
 # both are "idle" in the sense that nothing is actively loading or already

@@ -28,25 +28,31 @@ describe("getMediaReadiness", () => {
 describe("pickStartingMedia", () => {
   it("keeps a media type that already works", () => {
     expect(
-      pickStartingMedia("audio", { image: "ready", audio: "ready", video: "ready" }),
+      pickStartingMedia("audio", { image: "ready", audio: "ready", video: "ready", "3d": "missing" }),
     ).toBe("audio");
   });
 
   it("waits until every media type has answered", () => {
     expect(
-      pickStartingMedia("image", { image: "missing", audio: "loading", video: "ready" }),
+      pickStartingMedia("image", { image: "missing", audio: "loading", video: "ready", "3d": "missing" }),
     ).toBeNull();
   });
 
   it("moves off a media type that cannot generate to the first that can", () => {
     expect(
-      pickStartingMedia("image", { image: "missing", audio: "missing", video: "ready" }),
+      pickStartingMedia("image", { image: "missing", audio: "missing", video: "ready", "3d": "missing" }),
     ).toBe("video");
+  });
+
+  it("falls back to 3D when it is the only media type that works", () => {
+    expect(
+      pickStartingMedia("image", { image: "missing", audio: "missing", video: "missing", "3d": "ready" }),
+    ).toBe("3d");
   });
 
   it("stays put when nothing can generate", () => {
     expect(
-      pickStartingMedia("image", { image: "missing", audio: "error", video: "missing" }),
+      pickStartingMedia("image", { image: "missing", audio: "error", video: "missing", "3d": "missing" }),
     ).toBe("image");
   });
 });

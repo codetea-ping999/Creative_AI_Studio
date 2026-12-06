@@ -7,7 +7,12 @@ from .calibration_dataset import (
     count_calibration_eligible_jobs,
     count_calibration_eligible_segments,
 )
-from .evaluators import evaluate_audio_output, evaluate_image_output, evaluate_video_output
+from .evaluators import (
+    evaluate_audio_output,
+    evaluate_image_output,
+    evaluate_model3d_output,
+    evaluate_video_output,
+)
 from .semantic import (
     SemanticJudge,
     enrich_quality_report,
@@ -29,6 +34,7 @@ __all__ = [
     "evaluate_audio_semantics",
     "evaluate_image_output",
     "evaluate_image_semantics",
+    "evaluate_model3d_output",
     "evaluate_text_output",
     "evaluate_video_output",
     "evaluate_video_semantics",

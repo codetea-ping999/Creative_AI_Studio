@@ -83,8 +83,8 @@ function stubStudioApi(asset: GalleryAssetDetailResponse): RecordedRequest[] {
         return json({ status: "ok" });
       }
       if (url.pathname === "/models") {
-        // Only the weight-free storyboard runtime is installed, as on a fresh
-        // checkout: image and audio have nothing usable.
+        // Only the weight-free storyboard and procedural mesh runtimes are
+        // installed, as on a fresh checkout: image and audio have nothing usable.
         const mediaType = url.searchParams.get("media_type");
         return json({
           models:
@@ -116,7 +116,21 @@ function stubStudioApi(asset: GalleryAssetDetailResponse): RecordedRequest[] {
                       availability_message: "Diffusers model files are missing",
                     },
                   ]
-                : [],
+                : mediaType === "3d"
+                  ? [
+                      {
+                        id: "procedural-mesh",
+                        display_name: "Procedural Mesh (no weights)",
+                        media_type: "3d",
+                        default_params: { shape: "auto", detail: "medium", output_format: "glb" },
+                        tags: ["3d", "procedural"],
+                        is_default: true,
+                        is_available: true,
+                        runtime_status: "ready",
+                        availability_message: "",
+                      },
+                    ]
+                  : [],
         });
       }
       if (url.pathname === "/catalog/loras") {
@@ -396,6 +410,7 @@ describe("Model readiness", () => {
     await waitFor(() => {
       expect(within(section).getByText("Storyboard Video")).toBeTruthy();
     });
+    expect(within(section).getByText("Procedural Mesh (no weights)")).toBeTruthy();
     expect(within(section).getAllByText(/準備が必要/).length).toBe(2);
     expect(within(section).getByText("未配置のモデル 1 件と配置先")).toBeTruthy();
   });

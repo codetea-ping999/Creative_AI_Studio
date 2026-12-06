@@ -86,6 +86,13 @@ class GenerateVideoRequest(BaseGenerateRequest):
     negative_prompt: str | None = None
 
 
+class Generate3DRequest(BaseGenerateRequest):
+    """Convenience request shape for 3D asset generation (GLB output)."""
+
+    task_type: ClassVar[str | None] = "text-to-3d"
+    negative_prompt: str | None = None
+
+
 class GenerateAssemblyRequest(BaseGenerateRequest):
     """Convenience request shape for deterministic timeline assembly."""
 
@@ -330,6 +337,28 @@ def generate_video(
     services: ApplicationServices = Depends(get_services),
 ) -> CreateJobResponse:
     return _enqueue_generation(services, "video", request)
+
+
+@router.post(
+    "/3d",
+    response_model=CreateJobResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def generate_3d(
+    request: Generate3DRequest,
+    services: ApplicationServices = Depends(get_services),
+) -> CreateJobResponse:
+    generation_request = request.to_generation_request("3d")
+    try:
+        services.generator_registry.get("3d", "text-to-3d").validate_request(
+            generation_request
+        )
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    return _enqueue_generation(services, "3d", request)
 
 
 @router.post(

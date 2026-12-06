@@ -160,6 +160,9 @@ print_success "outputs/audio を作成しました"
 mkdir -p outputs/videos
 print_success "outputs/videos を作成しました"
 
+mkdir -p outputs/models3d
+print_success "outputs/models3d を作成しました"
+
 mkdir -p data
 print_success "data ディレクトリを作成しました"
 
