@@ -17,11 +17,70 @@ const storyboardModel: ModelOption = {
   availabilityMessage: "Ready",
 };
 
+const sdxlModel: ModelOption = {
+  id: "sdxl",
+  displayName: "SDXL",
+  defaultParams: { width: 1024, height: 1024, steps: 30, guidance_scale: 7.5 },
+  tags: ["image"],
+  isAvailable: true,
+  isDefault: true,
+  runtimeStatus: "ready",
+  availabilityMessage: "Ready",
+};
+
+const animeModel: ModelOption = {
+  ...sdxlModel,
+  id: "anime-sdxl",
+  displayName: "Anime SDXL",
+  isDefault: false,
+};
+
 afterEach(() => {
   cleanup();
 });
 
 describe("PromptForm", () => {
+  it("builds a 3D request from the shape and detail controls", async () => {
+    const user = userEvent.setup();
+    const handleSubmit = vi.fn();
+    const meshModel: ModelOption = {
+      ...storyboardModel,
+      id: "procedural-mesh",
+      displayName: "Procedural Mesh (no weights)",
+      defaultParams: { shape: "auto", detail: "medium", output_format: "glb" },
+      tags: ["3d"],
+    };
+
+    render(
+      <PromptForm
+        mediaType="3d"
+        modelOptions={[meshModel]}
+        initialValues={{ mediaType: "3d", modelId: "procedural-mesh", outputFormat: "glb" }}
+        submitLabel="生成する"
+        onSubmit={handleSubmit}
+      />,
+    );
+
+    expect(screen.queryByLabelText("避けたい要素")).toBeNull();
+    await user.type(screen.getByLabelText("プロンプト"), "青い結晶");
+    await user.selectOptions(screen.getByLabelText("形"), "crystal");
+    await user.selectOptions(screen.getByLabelText("細かさ"), "high");
+    await user.click(screen.getByRole("button", { name: "生成する" }));
+
+    const values = handleSubmit.mock.calls[0][0];
+    expect(values).toMatchObject({
+      mediaType: "3d",
+      modelId: "procedural-mesh",
+      prompt: "青い結晶",
+      meshShape: "crystal",
+      meshDetail: "high",
+    });
+    expect(buildGeneratePayload(values, null)).toMatchObject({
+      output_format: "glb",
+      params: { shape: "crystal", detail: "high" },
+    });
+  });
+
   it("submits the simple image brief without requiring a separate prompt action", async () => {
     const user = userEvent.setup();
     const handleSubmit = vi.fn();
@@ -42,6 +101,120 @@ describe("PromptForm", () => {
       expect.objectContaining({
         prompt: "夕暮れの花束, SNS投稿, やわらかい光",
         imageBriefSubject: "夕暮れの花束",
+      }),
+    );
+  });
+
+  it("tells the user a FLUX negative prompt is not applied, and leaves SDXL unchanged", async () => {
+    const user = userEvent.setup();
+    const sdxlModel: ModelOption = {
+      ...storyboardModel,
+      id: "sdxl",
+      displayName: "SDXL",
+      tags: ["image"],
+    };
+    const fluxModel: ModelOption = {
+      ...sdxlModel,
+      id: "flux-1-dev",
+      displayName: "FLUX.1-dev",
+      isDefault: false,
+      supportsNegativePrompt: false,
+    };
+
+    render(<PromptForm mediaType="image" modelOptions={[sdxlModel, fluxModel]} />);
+
+    expect(screen.queryByRole("note")).toBeNull();
+    await user.selectOptions(screen.getByLabelText("モデル"), "flux-1-dev");
+    const note = await screen.findByRole("note");
+    expect(note.textContent).toContain("flux-1-dev");
+    expect(screen.getByLabelText("避けたい要素").getAttribute("aria-describedby")).toBe(
+      "negative-prompt-unsupported",
+    );
+
+    await user.selectOptions(screen.getByLabelText("モデル"), "sdxl");
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("applies a production image preset to visible controls and submits user overrides", async () => {
+    const user = userEvent.setup();
+    const handleSubmit = vi.fn();
+
+    render(
+      <PromptForm
+        mediaType="image"
+        modelOptions={[sdxlModel, animeModel]}
+        submitLabel="生成する"
+        onSubmit={handleSubmit}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("1. 主役・内容"), "夕暮れの花束");
+    await user.click(screen.getByRole("button", { name: "ポートレート" }));
+
+    expect(screen.getByRole("button", { name: "ポートレート" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByText(/プリセット「ポートレート」の設定: sdxl \/ 832×1024 \/ 30 ステップ/)).toBeTruthy();
+
+    await user.click(screen.getByRole("tab", { name: "詳細" }));
+    const steps = screen.getByLabelText("ステップ数") as HTMLInputElement;
+    expect(steps.value).toBe("30");
+    await user.clear(steps);
+    await user.type(steps, "12");
+    expect(screen.getByText(/832×1024 \/ 12 ステップ \/ CFG 6.5/)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "生成する" }));
+
+    expect(handleSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "sdxl",
+        width: 832,
+        height: 1024,
+        steps: 12,
+        guidanceScale: 6.5,
+        prompt: expect.stringMatching(/^夕暮れの花束, SNS投稿, やわらかい光, portrait photograph/),
+        negativePrompt: expect.stringContaining("deformed face"),
+      }),
+    );
+  });
+
+  it("switches to the preset model and keeps the current one when it is not installed", async () => {
+    const user = userEvent.setup();
+    const handleSubmit = vi.fn();
+    const { unmount } = render(
+      <PromptForm
+        mediaType="image"
+        modelOptions={[sdxlModel, animeModel]}
+        submitLabel="生成する"
+        onSubmit={handleSubmit}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "アニメ" }));
+    await user.click(screen.getByRole("button", { name: "生成する" }));
+    expect(handleSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modelId: "anime-sdxl", width: 1024, steps: 28 }),
+    );
+    unmount();
+
+    render(
+      <PromptForm
+        mediaType="image"
+        modelOptions={[sdxlModel, { ...animeModel, isAvailable: false }]}
+        submitLabel="生成する"
+        onSubmit={handleSubmit}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "シネマティック" }));
+    await user.click(screen.getByRole("button", { name: "アニメ" }));
+    expect(screen.getByText(/推奨モデル anime-sdxl が未配置のため/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "生成する" }));
+    expect(handleSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        modelId: "sdxl",
+        width: 1024,
+        height: 1024,
+        prompt: expect.not.stringContaining("cinematic film still"),
       }),
     );
   });
@@ -473,6 +646,8 @@ describe("studio helpers", () => {
       topP: 0,
       cameraMotion: "push-in",
       visualStyle: "storyboard",
+      meshShape: "auto",
+      meshDetail: "medium",
     };
 
     expect(buildGeneratePayload(values, "project_1")).toEqual({

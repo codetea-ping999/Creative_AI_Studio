@@ -7,6 +7,8 @@ import {
   defaultPromptFormValues,
   imageFormatPresets,
   imagePresets,
+  meshDetailOptions,
+  meshShapeOptions,
   videoPresets,
 } from "./promptFormConfig";
 import type {
@@ -20,6 +22,11 @@ import type {
   VideoPreset,
 } from "./promptFormTypes";
 import { useT } from "../i18n";
+import {
+  applyPresetPrompt,
+  productionImagePresets,
+  type ImagePresetSpec,
+} from "../lib/imagePresets";
 
 export type {
   LoraOption,
@@ -72,6 +79,8 @@ function createInitialState(
     topP: String(merged.topP),
     cameraMotion: merged.cameraMotion,
     visualStyle: merged.visualStyle,
+    meshShape: merged.meshShape,
+    meshDetail: merged.meshDetail,
   };
 }
 
@@ -139,6 +148,8 @@ function serializeDraft(
     topP: parseRequiredFloat(formValues.topP, defaultValues.topP),
     cameraMotion: formValues.cameraMotion,
     visualStyle: formValues.visualStyle,
+    meshShape: formValues.meshShape,
+    meshDetail: formValues.meshDetail,
   };
 }
 
@@ -175,6 +186,27 @@ export function PromptForm({
     createInitialState(initialValues),
   );
   const [controlMode, setControlMode] = useState<ControlMode>("quick");
+  const negativePromptUnsupported =
+    mediaType === "image" &&
+    modelOptions.find((option) => option.id === formValues.modelId)?.supportsNegativePrompt ===
+      false;
+  const renderNegativePromptNote = () =>
+    negativePromptUnsupported ? (
+      <small
+        id="negative-prompt-unsupported"
+        className="field-help field-group--full"
+        role="note"
+      >
+        {t(
+          "このモデル（{model}）は避けたい要素に対応していないため、入力しても生成には使われません。",
+          { model: formValues.modelId },
+        )}
+      </small>
+    ) : null;
+  const [activeImagePreset, setActiveImagePreset] = useState<{
+    preset: ImagePresetSpec;
+    modelFallback: boolean;
+  } | null>(null);
   const availableModelCount = modelOptions.filter((option) => option.isAvailable).length;
   const unavailableModelCount = modelOptions.length - availableModelCount;
   const unavailableModels = modelOptions.filter((option) => !option.isAvailable);
@@ -259,6 +291,36 @@ export function PromptForm({
     setFieldValue("prompt", buildSimpleImagePrompt(formValues));
   };
 
+  const applyProductionImagePreset = (preset: ImagePresetSpec) => {
+    const presetModel = modelOptions.find(
+      (option) => option.id === preset.modelId && option.isAvailable,
+    );
+    // Without a model list (tests, early render) the preset model is used as-is; with a list,
+    // an unplaced preset model keeps the current model so the job can still run.
+    const useCurrentModel = modelOptions.length > 0 && !presetModel;
+    setFormValues((current) => ({
+      ...current,
+      modelId: useCurrentModel ? current.modelId : preset.modelId,
+      // An empty prompt falls back to the simple brief, as submit does, so the subject
+      // typed into the brief is kept when a preset adds its style words.
+      prompt: applyPresetPrompt(
+        current.prompt.trim() ||
+          (current.imageBriefSubject.trim() ? buildSimpleImagePrompt(current) : ""),
+        preset,
+      ),
+      negativePrompt: preset.negativePrompt,
+      width: String(preset.width),
+      height: String(preset.height),
+      steps: String(preset.steps),
+      guidanceScale: String(preset.guidanceScale),
+      loraScale:
+        preset.loraScale !== undefined && current.loraPath.trim()
+          ? String(preset.loraScale)
+          : current.loraScale,
+    }));
+    setActiveImagePreset({ preset, modelFallback: useCurrentModel });
+  };
+
   const applyImagePreset = (preset: ImagePreset) => {
     setFormValues((current) => ({
       ...current,
@@ -297,6 +359,9 @@ export function PromptForm({
 
   const handleModelChange = (modelId: string) => {
     const selectedModel = modelOptions.find((option) => option.id === modelId);
+    setActiveImagePreset((current) =>
+      current ? { ...current, modelFallback: false } : current,
+    );
     setFormValues((current) => ({
       ...current,
       modelId,
@@ -351,6 +416,14 @@ export function PromptForm({
         typeof selectedModel?.defaultParams.visual_style === "string"
           ? selectedModel.defaultParams.visual_style
           : current.visualStyle,
+      meshShape:
+        typeof selectedModel?.defaultParams.shape === "string"
+          ? selectedModel.defaultParams.shape
+          : current.meshShape,
+      meshDetail:
+        typeof selectedModel?.defaultParams.detail === "string"
+          ? selectedModel.defaultParams.detail
+          : current.meshDetail,
     }));
   };
 
@@ -405,6 +478,8 @@ export function PromptForm({
       topP: parseRequiredFloat(formValues.topP, defaultValues.topP),
       cameraMotion: formValues.cameraMotion,
       visualStyle: formValues.visualStyle,
+      meshShape: formValues.meshShape,
+      meshDetail: formValues.meshDetail,
     });
   };
 
@@ -418,7 +493,9 @@ export function PromptForm({
               ? t("細かな設定の前に、まず主役を言葉で決めます")
               : mediaType === "audio"
                 ? t("細かな設定の前に、まず雰囲気を言葉で決めます")
-                : t("細かな設定の前に、まず見せたい場面を言葉で決めます")}
+                : mediaType === "3d"
+                  ? t("細かな設定の前に、まず作りたい立体を言葉で決めます")
+                  : t("細かな設定の前に、まず見せたい場面を言葉で決めます")}
           </p>
         </div>
       </div>
@@ -433,7 +510,9 @@ export function PromptForm({
               ? t("作りたい画像を書いてください")
               : mediaType === "audio"
                 ? t("作りたい音楽を書いてください")
-                : t("作りたい動画（絵コンテ）の場面を書いてください")
+                : mediaType === "3d"
+                  ? t("作りたい立体を書いてください（例：金色のドーナツ、青い結晶）")
+                  : t("作りたい動画（絵コンテ）の場面を書いてください")
           }
           value={formValues.prompt}
           onChange={(event) => setFieldValue("prompt", event.target.value)}
@@ -443,17 +522,21 @@ export function PromptForm({
 
       {(controlMode === "advanced" || mediaType === "video") &&
       (mediaType === "image" || mediaType === "video") ? (
-        <label className="field-group field-group--full">
-          <span>{t("避けたい要素")}</span>
-          <textarea
-            name="negativePrompt"
-            rows={4}
-            placeholder={t("例：ぼやけ、余分な人物、文字")}
-            value={formValues.negativePrompt}
-            onChange={(event) => setFieldValue("negativePrompt", event.target.value)}
-            disabled={disabled}
-          />
-        </label>
+        <>
+          <label className="field-group field-group--full">
+            <span>{t("避けたい要素")}</span>
+            <textarea
+              name="negativePrompt"
+              rows={4}
+              placeholder={t("例：ぼやけ、余分な人物、文字")}
+              value={formValues.negativePrompt}
+              onChange={(event) => setFieldValue("negativePrompt", event.target.value)}
+              disabled={disabled}
+              aria-describedby={negativePromptUnsupported ? "negative-prompt-unsupported" : undefined}
+            />
+          </label>
+          {renderNegativePromptNote()}
+        </>
       ) : null}
     </section>
   );
@@ -518,8 +601,10 @@ export function PromptForm({
             onChange={(event) => setFieldValue("negativePrompt", event.target.value)}
             placeholder={t("例：文字、ぼやけ、余分な人物")}
             disabled={disabled}
+            aria-describedby={negativePromptUnsupported ? "negative-prompt-unsupported" : undefined}
           />
         </label>
+        {renderNegativePromptNote()}
         <div className="simple-brief__summary">
           <div>
             <span>{t("作られる内容の要約")}</span>
@@ -744,6 +829,52 @@ export function PromptForm({
               {t("カンマ区切りの楽器指定を、ジャンル・構成・BPMと一緒にMusicGenへ渡します。")}
             </small>
           </label>
+        </section>
+      );
+    }
+
+    if (mediaType === "3d") {
+      return (
+        <section className="form-section">
+          <div className="form-section__header">
+            <div>
+              <h3>{t("基本の設定")}</h3>
+              <p>{t("形と細かさを決めます。形は「プロンプトから選ぶ」のままでも作れます")}</p>
+            </div>
+          </div>
+
+          <div className="field-grid field-grid--controls">
+            <label className="field-group">
+              <span>{t("形")}</span>
+              <select
+                name="meshShape"
+                value={formValues.meshShape}
+                onChange={(event) => setFieldValue("meshShape", event.target.value)}
+                disabled={disabled}
+              >
+                {meshShapeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {t(option.label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-group">
+              <span>{t("細かさ")}</span>
+              <select
+                name="meshDetail"
+                value={formValues.meshDetail}
+                onChange={(event) => setFieldValue("meshDetail", event.target.value)}
+                disabled={disabled}
+              >
+                {meshDetailOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {t(option.label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </section>
       );
     }
@@ -1017,6 +1148,65 @@ export function PromptForm({
       );
     }
 
+    if (mediaType === "3d") {
+      return (
+        <section className="form-section">
+          <div className="form-section__header">
+            <div>
+              <h3>{t("詳細設定")}</h3>
+              <p>{t("形と細かさに加えて、シードで同じ結果を作り直せるようにします")}</p>
+            </div>
+          </div>
+
+          <div className="field-grid field-grid--controls">
+            <label className="field-group">
+              <span>{t("形")}</span>
+              <select
+                name="meshShape"
+                value={formValues.meshShape}
+                onChange={(event) => setFieldValue("meshShape", event.target.value)}
+                disabled={disabled}
+              >
+                {meshShapeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {t(option.label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-group">
+              <span>{t("細かさ")}</span>
+              <select
+                name="meshDetail"
+                value={formValues.meshDetail}
+                onChange={(event) => setFieldValue("meshDetail", event.target.value)}
+                disabled={disabled}
+              >
+                {meshDetailOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {t(option.label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-group">
+              <span>{t("シード")}</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                step="1"
+                name="seed"
+                placeholder={t("ランダム")}
+                value={formValues.seed}
+                onChange={(event) => setFieldValue("seed", event.target.value)}
+                disabled={disabled}
+              />
+            </label>
+          </div>
+        </section>
+      );
+    }
+
     return (
       <section className="form-section">
         <div className="form-section__header">
@@ -1080,19 +1270,38 @@ export function PromptForm({
               ? t("画像の下書き")
               : mediaType === "audio"
                 ? t("音楽の下書き")
-                : t("動画の下書き")}
+                : mediaType === "3d"
+                  ? t("3D の下書き")
+                  : t("動画の下書き")}
           </p>
           <p className="toolbar-copy">
             {mediaType === "image"
               ? t("短い言葉で主役を決め、モデルと LoRA で画風を寄せます。")
               : mediaType === "audio"
                 ? t("雰囲気、テンポ、長さを先に決めて、すぐに再生できるローカルループを作ります。")
-                : t("プロンプトを絵コンテ動画にして、構図とカメラの動きをすばやく確かめます。")}
+                : mediaType === "3d"
+                  ? t("プロンプトから GLB の立体を作り、プレビュー画像で形と色を確かめます。")
+                  : t("プロンプトを絵コンテ動画にして、構図とカメラの動きをすばやく確かめます。")}
           </p>
         </div>
 
         <div className="toolbar-actions">
           <div className="preset-row" role="group" aria-label={t("プリセット")}>
+            {mediaType === "image"
+              ? productionImagePresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => applyProductionImagePreset(preset)}
+                    disabled={disabled}
+                    aria-pressed={activeImagePreset?.preset.id === preset.id}
+                    title={preset.intent}
+                  >
+                    {t(preset.name)}
+                  </button>
+                ))
+              : null}
             {mediaType === "image"
               ? imagePresets.map((preset) => (
                   <button
@@ -1117,7 +1326,9 @@ export function PromptForm({
                       {t(preset.name)}
                     </button>
                   ))
-                : videoPresets.map((preset) => (
+                : mediaType === "3d"
+                  ? null
+                  : videoPresets.map((preset) => (
                     <button
                       key={preset.name}
                       type="button"
@@ -1159,6 +1370,27 @@ export function PromptForm({
         </div>
       </div>
 
+      {mediaType === "image" && activeImagePreset ? (
+        <p className="form-status preset-summary" role="status" aria-live="polite">
+          {t(
+            "プリセット「{name}」の設定: {model} / {width}×{height} / {steps} ステップ / CFG {guidance}。値は下の欄でそのまま変更できます。",
+            {
+              name: t(activeImagePreset.preset.name),
+              model: formValues.modelId || "-",
+              width: formValues.width,
+              height: formValues.height,
+              steps: formValues.steps,
+              guidance: formValues.guidanceScale,
+            },
+          )}
+          {activeImagePreset.modelFallback
+            ? ` ${t("推奨モデル {model} が未配置のため、選択中のモデルのまま適用しました。", {
+                model: activeImagePreset.preset.modelId,
+              })}`
+            : null}
+        </p>
+      ) : null}
+
       {statusMessage ? (
         <p
           className="form-status"
@@ -1188,7 +1420,9 @@ export function PromptForm({
                   ? t("使える画像モデルから選びます")
                   : mediaType === "audio"
                     ? t("使える音声モデルから選びます")
-                    : t("使える動画モデルから選びます。重みがなくても絵コンテは作れます")}
+                    : mediaType === "3d"
+                      ? t("使える 3D モデルから選びます。重みがなくても基本の立体は作れます")
+                      : t("使える動画モデルから選びます。重みがなくても絵コンテは作れます")}
               </p>
             </div>
             {modelOptions.length > 0 ? (

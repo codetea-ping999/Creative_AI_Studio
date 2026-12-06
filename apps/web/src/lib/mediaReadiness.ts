@@ -9,10 +9,11 @@ export const mediaKindLabels: Record<MediaType, string> = {
   image: "画像",
   audio: "音声",
   video: "動画",
+  "3d": "3D",
 };
 
 /** Order tried when the studio picks a starting media type by itself. */
-export const startingMediaOrder: MediaType[] = ["image", "video", "audio"];
+export const startingMediaOrder: MediaType[] = ["image", "video", "audio", "3d"];
 
 export function getMediaReadiness(
   loadState: ModelLoadState,

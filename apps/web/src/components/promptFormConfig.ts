@@ -34,6 +34,8 @@ export const defaultPromptFormValues: PromptFormSubmitValues = {
   topP: 0,
   cameraMotion: "push-in",
   visualStyle: "storyboard",
+  meshShape: "auto",
+  meshDetail: "medium",
 };
 
 export const imagePresets: ImagePreset[] = [
@@ -146,3 +148,20 @@ export const imageFormatPresets = [
   { value: "landscape", label: "横長 4:3", width: 1024, height: 768 },
   { value: "wide", label: "ワイド 16:9", width: 1344, height: 768 },
 ] as const;
+
+/** Shapes the no-weights procedural 3D runtime can build ("auto" reads the prompt). */
+export const meshShapeOptions: { value: string; label: string }[] = [
+  { value: "auto", label: "プロンプトから選ぶ" },
+  { value: "box", label: "箱" },
+  { value: "sphere", label: "球" },
+  { value: "cylinder", label: "円柱" },
+  { value: "cone", label: "円錐" },
+  { value: "torus", label: "ドーナツ型" },
+  { value: "crystal", label: "結晶" },
+];
+
+export const meshDetailOptions: { value: string; label: string }[] = [
+  { value: "low", label: "粗い（軽い）" },
+  { value: "medium", label: "ふつう" },
+  { value: "high", label: "細かい" },
+];

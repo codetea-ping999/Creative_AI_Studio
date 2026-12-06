@@ -115,7 +115,7 @@ Creative AI StudioをImage / Video / Audioから **3D Asset / Interactive produc
 
 | 順 | 状態 | タスク | 目的 |
 | --- | --- | --- | --- |
-| 1 | Future | 3D core contract | `3d` media type、Job/result schema、GLB output、3D asset metadataを既存Coreへ追加 |
+| 1 | Done (2026-12) | 3D core contract | `3d` media type、Job/result schema、GLB output、3D asset metadataを既存Coreへ追加 |
 | 2 | Future | Blender executor MVP | headless Blenderでvalidation / cleanup / normalization / preview / GLB exportをJob化 |
 | 3 | Future | Creative Package | prompt・reference・raw/optimized mesh・texture・preview・provenanceをmanifestで束ねる |
 | 4 | Future | AI 3D generator adapter | Hunyuan3D等のlocal runtimeを接続し、生成→Blender後処理まで一気通貫化 |

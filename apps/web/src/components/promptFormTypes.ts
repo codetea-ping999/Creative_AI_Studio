@@ -1,4 +1,4 @@
-export type MediaType = "image" | "audio" | "video";
+export type MediaType = "image" | "audio" | "video" | "3d";
 
 export type ModelOption = {
   id: string;
@@ -9,6 +9,8 @@ export type ModelOption = {
   isDefault: boolean;
   runtimeStatus: string;
   availabilityMessage: string;
+  /** False when the model's pipeline (e.g. FLUX) cannot apply a negative prompt. */
+  supportsNegativePrompt?: boolean;
 };
 
 export type LoraOption = {
@@ -46,6 +48,8 @@ export type PromptFormState = {
   topP: string;
   cameraMotion: string;
   visualStyle: string;
+  meshShape: string;
+  meshDetail: string;
 };
 
 export type PromptFormSubmitValues = {
@@ -77,6 +81,8 @@ export type PromptFormSubmitValues = {
   topP: number;
   cameraMotion: string;
   visualStyle: string;
+  meshShape: string;
+  meshDetail: string;
 };
 
 export type PromptFormProps = {

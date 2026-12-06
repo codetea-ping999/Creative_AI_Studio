@@ -94,7 +94,9 @@ const MEDIA_STORAGE_KEY = "creative-ai-studio.media-type";
 function readStoredMediaType(): MediaType | null {
   try {
     const stored = window.localStorage.getItem(MEDIA_STORAGE_KEY);
-    return stored === "image" || stored === "audio" || stored === "video" ? stored : null;
+    return stored === "image" || stored === "audio" || stored === "video" || stored === "3d"
+      ? stored
+      : null;
   } catch {
     return null;
   }
@@ -166,17 +168,20 @@ function App() {
     image: [],
     audio: [],
     video: [],
+    "3d": [],
   });
   const [modelLoadState, setModelLoadState] = useState<Record<MediaType, ModelLoadState>>({
     image: "idle",
     audio: "idle",
     video: "idle",
+    "3d": "idle",
   });
   const [loraOptions, setLoraOptions] = useState<LoraOption[]>([]);
   const [drafts, setDrafts] = useState<Record<MediaType, Partial<PromptFormSubmitValues>>>({
     image: defaultSubmitValues.image,
     audio: defaultSubmitValues.audio,
     video: defaultSubmitValues.video,
+    "3d": defaultSubmitValues["3d"],
   });
   // The gallery asset each composer lane's draft was loaded from. Only such a
   // draft stands in for its asset on "Reuse and rerun"; any other draft may be
@@ -239,6 +244,7 @@ function App() {
     image: getMediaReadiness(modelLoadState.image, modelOptionsByMedia.image),
     audio: getMediaReadiness(modelLoadState.audio, modelOptionsByMedia.audio),
     video: getMediaReadiness(modelLoadState.video, modelOptionsByMedia.video),
+    "3d": getMediaReadiness(modelLoadState["3d"], modelOptionsByMedia["3d"]),
   };
   if (!mediaDecided) {
     // Adjusting state while rendering (not in an effect) avoids painting the
@@ -1153,7 +1159,7 @@ function App() {
             <div className="view-toolbar">
               <span className="view-toolbar__label" id="media-switch-label">{t("種類")}</span>
               <div className="mode-toggle media-switch" role="group" aria-labelledby="media-switch-label">
-                {(["image", "audio", "video"] as MediaType[]).map((option) => (
+                {(["image", "audio", "video", "3d"] as MediaType[]).map((option) => (
                   <button
                     key={option}
                     type="button"
@@ -1370,7 +1376,7 @@ function App() {
             <div className="view-toolbar">
               <span className="view-toolbar__label" id="library-media-label">{t("種類")}</span>
               <div className="mode-toggle media-switch" role="group" aria-labelledby="library-media-label">
-                {(["image", "audio", "video"] as MediaType[]).map((option) => (
+                {(["image", "audio", "video", "3d"] as MediaType[]).map((option) => (
                   <button
                     key={option}
                     type="button"

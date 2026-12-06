@@ -3,6 +3,7 @@ import { createOutputUrl } from "../studioClient";
 import {
   isAudioAsset,
   isGifAsset,
+  isModel3DAsset,
   isPlayableVideoAsset,
   isTextAsset,
   type GalleryMediaType,
@@ -38,6 +39,19 @@ export function StagePreview({
           <div>
             <h3>{t("プレビューを表示できません")}</h3>
             <p>{outputPath ?? t("出力ファイルの場所が返ってきませんでした。")}</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isModel3DAsset(outputPath)) {
+    return (
+      <div className="stage-surface">
+        <div className="empty-stage">
+          <div>
+            <h3>{t("3D のプレビュー画像がありません")}</h3>
+            <p>{t("GLB は Blender などの 3D ビューアで開けます。")}</p>
           </div>
         </div>
       </div>
@@ -147,7 +161,7 @@ function VideoStagePreview({
  * preview, so the first frame is drawn to a canvas. `allowPlayback` adds an
  * explicit control to opt into the animation.
  */
-function MotionSafeGif({
+export function MotionSafeGif({
   src,
   alt,
   allowPlayback = false,
@@ -324,6 +338,14 @@ export function OutputThumbnail({ mediaType, outputPath }: OutputThumbnailProps)
     return (
       <div className="gallery-item__thumb is-audio">
         <span className="gallery-item__audio-badge">{t("なし")}</span>
+      </div>
+    );
+  }
+
+  if (isModel3DAsset(outputPath)) {
+    return (
+      <div className="gallery-item__thumb is-audio">
+        <span className="gallery-item__audio-badge">{t("3D")}</span>
       </div>
     );
   }
