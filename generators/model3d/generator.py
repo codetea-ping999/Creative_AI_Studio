@@ -37,6 +37,9 @@ _CANCELLATION_POLL_SECONDS = 0.1
 _GENERATOR_LABEL = "Creative AI Studio procedural-mesh"
 _MIN_SIZE_M = 0.05
 _MAX_SIZE_M = 50.0
+_MIN_PREVIEW_SIZE = 64
+_MAX_PREVIEW_SIZE = 2048
+_DEFAULT_PREVIEW_SIZE = 512
 
 
 def _coerce_size(value: Any) -> float:
@@ -48,6 +51,28 @@ def _coerce_size(value: Any) -> float:
         raise ValueError("size_m must be a number.") from exc
     if not _MIN_SIZE_M <= size <= _MAX_SIZE_M:
         raise ValueError(f"size_m must be between {_MIN_SIZE_M} and {_MAX_SIZE_M} metres.")
+    return size
+
+
+def _coerce_preview_size(value: Any) -> int:
+    # render_preview allocates (2 * size)^2 canvases, so an unchecked value
+    # can exhaust memory; accept only whole numbers in a bounded range.
+    message = "preview_size must be an integer."
+    if isinstance(value, bool):
+        raise ValueError(message)
+    if isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError(message)
+        size = int(value)
+    else:
+        try:
+            size = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(message) from exc
+    if not _MIN_PREVIEW_SIZE <= size <= _MAX_PREVIEW_SIZE:
+        raise ValueError(
+            f"preview_size must be between {_MIN_PREVIEW_SIZE} and {_MAX_PREVIEW_SIZE} pixels."
+        )
     return size
 
 
@@ -80,6 +105,8 @@ class Model3DGenerator(BaseGenerator):
             raise ValueError(f"detail must be one of {', '.join(DETAIL_SEGMENTS)}.")
         if "size_m" in request.params:
             _coerce_size(request.params["size_m"])
+        if "preview_size" in request.params:
+            _coerce_preview_size(request.params["preview_size"])
 
     def prepare(self, request: GenerationRequest) -> None:
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -121,7 +148,7 @@ class Model3DGenerator(BaseGenerator):
         if detail not in DETAIL_SEGMENTS:
             raise ValueError(f"detail must be one of {', '.join(DETAIL_SEGMENTS)}.")
         size_m = _coerce_size(params.get("size_m", 1.0))
-        preview_size = int(params.get("preview_size", 512))
+        preview_size = _coerce_preview_size(params.get("preview_size", _DEFAULT_PREVIEW_SIZE))
         base_color, metallic, roughness = choose_material(request.prompt, request.seed)
 
         mesh = build_mesh(

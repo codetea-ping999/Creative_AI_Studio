@@ -764,6 +764,7 @@ CogVideoX-2B learned runtimeは`model_id=learned-video`、`output_format=mp4`を
   `output_format` に `glb` 以外を渡すと 422。
 - `shape`: `auto`（プロンプトの語から選び、なければ seed で決める）/ `box` / `sphere` / `cylinder` /
   `cone` / `torus` / `crystal`。`detail`: `low` / `medium` / `high`。`size_m`: 0.05〜50。
+  `preview_size`: プレビュー PNG の一辺（px、整数）64〜2048、既定 512。
   不正な値は queue 前に 422 を返します。
 - 既定の `procedural-mesh` は重み不要の手続き的 runtime です。学習済みの画像→3D runtime は
   `docs/creative-3d-roadmap.md` の Phase 4 で追加予定です。

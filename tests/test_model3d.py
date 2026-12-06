@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from apps.api.main import create_app
 from bootstrap import create_application_services
@@ -252,12 +253,41 @@ class Model3DApiTests(TestCase):
                 {"prompt": "x", "params": {"shape": "teapot"}},
                 {"prompt": "x", "params": {"detail": "ultra"}},
                 {"prompt": "x", "params": {"size_m": 0}},
+                {"prompt": "x", "params": {"preview_size": 20000}},
+                {"prompt": "x", "params": {"preview_size": 0}},
+                {"prompt": "x", "params": {"preview_size": -5}},
+                {"prompt": "x", "params": {"preview_size": 63}},
+                {"prompt": "x", "params": {"preview_size": 2049}},
+                {"prompt": "x", "params": {"preview_size": 256.5}},
+                {"prompt": "x", "params": {"preview_size": "abc"}},
+                {"prompt": "x", "params": {"preview_size": True}},
+                {"prompt": "x", "params": {"preview_size": None}},
                 {"prompt": "x", "output_format": "obj"},
             ):
                 with self.subTest(body=body):
                     response = client.post("/generate/3d", json=body)
                     self.assertEqual(response.status_code, 422, response.text)
             self.assertIsNone(services.job_runner.run_once())
+
+    def test_valid_preview_size_sets_the_preview_dimensions(self) -> None:
+        with TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            services = create_application_services(
+                db_path=root / "jobs.db",
+                output_dir=root / "outputs" / "images",
+            )
+            client = TestClient(create_app(services, start_job_runner=False))
+            response = client.post(
+                "/generate/3d",
+                json={"prompt": "box", "params": {"detail": "low", "preview_size": 256}},
+            )
+            self.assertEqual(response.status_code, 201, response.text)
+            job = services.job_runner.run_once()
+            assert job is not None and job.result is not None
+            self.assertEqual(job.status, "succeeded", job.error_message)
+            with Image.open(job.result.previews[0]) as preview:
+                self.assertEqual(preview.format, "PNG")
+                self.assertEqual(preview.size, (256, 256))
 
     def test_generator_rejects_other_media_types(self) -> None:
         with TemporaryDirectory() as tmp_dir:
